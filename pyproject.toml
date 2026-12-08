@@ -1,0 +1,36 @@
+[project]
+name = "claimwise"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Abhishek Kumar" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "beautifulsoup4>=4.15.0",
+    "fastapi[standard]>=0.165.2",
+    "mypy>=2.4.1",
+    "openai>=3.66.0",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "pypdf>=7.3.0",
+    "python-docx>=1.2.0",
+    "qdrant-client>=1.20.0",
+    "sqlalchemy>=2.1.10",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[tool.mypy]
+strict = true
+disallow_untyped_defs = true
+warn_unused_configs = true
+plugins = ["pydantic.mypy"]
+
+[project.scripts]
+claimwise = "claimwise.main:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
