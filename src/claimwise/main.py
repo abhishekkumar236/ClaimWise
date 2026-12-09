@@ -16,7 +16,6 @@ def create_app() -> FastAPI:
     return app
 
 
-
 def main() -> None:
     # factory=True: uvicorn calls create_app() itself, so importing this module has no side effects.
     uvicorn.run(

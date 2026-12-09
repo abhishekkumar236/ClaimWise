@@ -14,9 +14,7 @@ class Settings(BaseSettings):
     max_context: int = 32_000
     allowed_context: int = 30_000
     model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
-        extra="ignore"
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
 

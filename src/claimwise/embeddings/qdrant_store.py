@@ -35,4 +35,6 @@ class QdrantStore:
 
     async def save_embeddings(self, data: list[VectorData]) -> None:
         points = [item.to_point_struct() for item in data]
-        await self.client.upsert(collection_name=self.collection, wait=True, points=points)
+        await self.client.upsert(
+            collection_name=self.collection, wait=True, points=points
+        )

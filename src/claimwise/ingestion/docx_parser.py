@@ -18,4 +18,6 @@ class DocxParser(Parser):
 
     def _table_text(self, table: Table) -> str:
         # One line per row: "Room rent | 1% of sum insured"
-        return "\n".join(" | ".join(cell.text.strip() for cell in row.cells) for row in table.rows)
+        return "\n".join(
+            " | ".join(cell.text.strip() for cell in row.cells) for row in table.rows
+        )
