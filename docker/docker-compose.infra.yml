@@ -4,6 +4,7 @@ services:
   qdrant:
     image: qdrant/qdrant:latest
     container_name: qdrant
+    restart: unless-stopped
     ports:
       - "6333:6333"
       - "6334:6334"
@@ -15,6 +16,7 @@ services:
   postgres:
     image: postgres:18-alpine
     container_name: claimwise_postgres
+    restart: unless-stopped
     ports:
       - "5433:5432" # 5432 on the host belongs to video_conf
     environment:
