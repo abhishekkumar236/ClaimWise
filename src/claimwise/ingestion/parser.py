@@ -1,4 +1,7 @@
 from abc import ABC, abstractmethod
+from typing import Literal
+
+FileType = Literal["pdf", "docx", "html"]
 
 
 class Parser(ABC):
