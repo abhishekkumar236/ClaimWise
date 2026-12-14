@@ -17,7 +17,7 @@ class InvalidRefreshTokenError(Exception):
 
 
 class AuthService:
-    """Login, refresh, logout, and who is calling (from an access token)."""
+    """Signup, login, refresh, logout, and who is calling (from an access token)."""
 
     # Hash of a random throwaway string, made with the same Argon2 settings as real hashes. Checking a password
     # against it when the login is unknown makes that answer take as long as a wrong password.
@@ -37,6 +37,11 @@ class AuthService:
         self._refresh_tokens = refresh_tokens
         self._refresh_token_ttl = refresh_token_ttl
 
+    async def signup(self, username: str, email: str, password: str) -> TokenResponse:
+        """Creates the account and logs it in. UsernameTakenError or EmailTakenError if either is taken."""
+        user = await self._users.create_user(username, email, password)
+        return await self._start_session(user.id)
+
     async def login(self, login: str, password: str) -> TokenResponse:
         user = await self._users.find_user_by_login(login)
         if user is None:
@@ -44,10 +49,7 @@ class AuthService:
             raise InvalidCredentialsError
         if not await self._password_hasher.verify(user.password_hash, password):
             raise InvalidCredentialsError
-
-        refresh_token, refresh_hash = self._tokens.new_refresh_token()
-        await self._refresh_tokens.add(user.id, refresh_hash, self._refresh_token_ttl)
-        return self._token_response(user.id, refresh_token)
+        return await self._start_session(user.id)
 
     async def refresh(self, refresh_token: str) -> TokenResponse:
         new_token, new_hash = self._tokens.new_refresh_token()
@@ -67,6 +69,12 @@ class AuthService:
             return await self._users.get_user(user_id)
         except UserNotFoundError as error:
             raise InvalidTokenError from error
+
+    async def _start_session(self, user_id: int) -> TokenResponse:
+        """A new login session: a fresh refresh-token family plus an access token."""
+        refresh_token, refresh_hash = self._tokens.new_refresh_token()
+        await self._refresh_tokens.add(user_id, refresh_hash, self._refresh_token_ttl)
+        return self._token_response(user_id, refresh_token)
 
     def _token_response(self, user_id: int, refresh_token: str) -> TokenResponse:
         return TokenResponse(

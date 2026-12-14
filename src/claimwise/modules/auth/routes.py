@@ -6,12 +6,26 @@ from claimwise.modules.auth.service import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
 )
-from claimwise.modules.users.schemas import UserResponse
+from claimwise.modules.users.repository import EmailTakenError, UsernameTakenError
+from claimwise.modules.users.schemas import UserCreate, UserResponse
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
+_USERNAME_TAKEN = {"code": "username_taken", "message": "This username is already taken"}
+_EMAIL_TAKEN = {"code": "email_taken", "message": "An account with this email already exists"}
 _INVALID_CREDENTIALS = {"code": "invalid_credentials", "message": "Wrong username, email or password"}
 _INVALID_REFRESH_TOKEN = {"code": "invalid_refresh_token", "message": "Log in again"}
+
+
+@router.post("/signup", status_code=status.HTTP_201_CREATED)
+async def signup(body: UserCreate, auth: AuthServiceDep) -> TokenResponse:
+    """Creates an account and logs it in: the answer is the same token pair as /auth/login."""
+    try:
+        return await auth.signup(body.username, body.email, body.password)
+    except UsernameTakenError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN) from error
+    except EmailTakenError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=_EMAIL_TAKEN) from error
 
 
 @router.post("/login")

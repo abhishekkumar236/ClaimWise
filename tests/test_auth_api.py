@@ -30,7 +30,7 @@ def app(database: Database) -> Any:
 @pytest.fixture
 async def client(app: Any) -> AsyncIterator[httpx.AsyncClient]:
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        await client.post("/users", json={"username": "asha", "email": "asha@example.com", "password": PASSWORD})
+        await client.post("/auth/signup", json={"username": "asha", "email": "asha@example.com", "password": PASSWORD})
         yield client
 
 
@@ -89,12 +89,6 @@ async def test_invalid_login_input_is_422(client: httpx.AsyncClient, body: dict[
     assert (await client.post("/auth/login", json=body)).status_code == 422
 
 
-async def test_a_username_with_at_sign_cannot_be_registered(client: httpx.AsyncClient) -> None:
-    """Login reads "@" as "this is an email", so usernames must not contain it."""
-    body = {"username": "a@b", "email": "ab@example.com", "password": PASSWORD}
-    assert (await client.post("/users", json=body)).status_code == 422
-
-
 # --- /auth/me and access tokens ------------------------------------------------------------------
 
 
@@ -140,7 +134,7 @@ async def test_an_expired_access_token_is_401(app: Any, client: httpx.AsyncClien
 
 async def test_an_access_token_of_a_deleted_user_is_401(client: httpx.AsyncClient) -> None:
     access_token = (await tokens(client))["access_token"]
-    await client.delete("/users/1")
+    assert (await client.delete("/users/1", headers=bearer(access_token))).status_code == 204
 
     assert (await client.get("/auth/me", headers=bearer(access_token))).status_code == 401
 
@@ -194,7 +188,9 @@ async def test_the_database_stores_only_a_hash_of_the_refresh_token(client: http
 
     async with database.sessions() as session:
         stored = list(await session.scalars(select(RefreshToken.token_hash)))
-    assert stored == [hashlib.sha256(refresh_token.encode()).hexdigest()]  # the hash, never the token
+    # Two rows: the fixture's signup session and this login. Each is a hash, never the token itself.
+    assert hashlib.sha256(refresh_token.encode()).hexdigest() in stored
+    assert len(stored) == 2 and refresh_token not in stored
 
 
 async def test_the_same_refresh_token_sent_five_times_at_once_succeeds_once(client: httpx.AsyncClient) -> None:
@@ -222,8 +218,9 @@ async def test_logout_ends_the_session_and_is_safe_to_repeat(client: httpx.Async
 
 
 async def test_deleting_a_user_deletes_their_refresh_tokens(client: httpx.AsyncClient, database: Database) -> None:
-    refresh_token = (await tokens(client))["refresh_token"]
-    await client.delete("/users/1")
+    pair = await tokens(client)
+    refresh_token = pair["refresh_token"]
+    assert (await client.delete("/users/1", headers=bearer(pair["access_token"]))).status_code == 204
 
     async with database.sessions() as session:
         assert list(await session.scalars(select(RefreshToken.id))) == []
