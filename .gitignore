@@ -236,3 +236,6 @@ __marimo__/
 
 # Uploaded files (LocalStorage)
 data/
+
+# folders
+docs/

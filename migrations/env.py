@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from claimwise.core.config import get_settings
 from claimwise.db.base import Base
 from claimwise.documents.document import Document  # noqa: F401  (registers the table)
-
+from claimwise.models.users_model import User
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
