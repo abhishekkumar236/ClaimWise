@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = Field(min_length=32)                            # signs access tokens; anyone with it can forge one
     access_token_minutes: int = Field(default=15, ge=1, le=60)              # an access token works this long, even after logout
     refresh_token_days: int = Field(default=30, ge=1, le=90)                # stay logged in this long without using the app
+    # No default on purpose: production must say `true` (cookies only over HTTPS); dev over http needs `false`.
+    cookie_secure: bool
 
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"

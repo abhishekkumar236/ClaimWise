@@ -2,11 +2,14 @@
 Qdrant collection per test, so they never touch the data of the running app."""
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import uuid4
 
+import httpx
 import pytest
+from fastapi import FastAPI
 from helpers import DIM
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
@@ -15,7 +18,9 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from claimwise.core.config import get_settings
 from claimwise.db.base import Base
 from claimwise.db.database import Database
+from claimwise.db.dependencies import get_sessions
 from claimwise.embeddings.qdrant_store import QdrantStore
+from claimwise.main import create_app
 from claimwise.modules.auth.models import RefreshToken  # noqa: F401  (registers the table)
 from claimwise.modules.documents.models import Document  # noqa: F401  (registers the table)
 from claimwise.modules.documents.repository import DocumentRepository
@@ -80,3 +85,33 @@ def cpu_pool() -> Iterator[CpuPool]:
     pool = CpuPool(cpu_percent=25)
     yield pool
     pool.close()
+
+
+@pytest.fixture
+def app(database: Database) -> FastAPI:
+    app = create_app()
+    app.dependency_overrides[get_sessions] = lambda: database.sessions  # every repository uses the test database
+    return app
+
+
+OpenBrowser = Callable[[], Awaitable[httpx.AsyncClient]]
+
+
+@pytest.fixture
+async def open_browser(app: FastAPI) -> AsyncIterator[OpenBrowser]:
+    """Each call opens a client with its own cookie jar, like a separate browser. Like the web app, it copies the
+    csrf_token cookie into the X-CSRF-Token header of every request, unless the test sets that header itself."""
+    async with AsyncExitStack() as stack:
+
+        async def open_one() -> httpx.AsyncClient:
+            client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+            async def add_csrf_header(request: httpx.Request) -> None:
+                token = client.cookies.get("csrf_token")
+                if token is not None and "X-CSRF-Token" not in request.headers:
+                    request.headers["X-CSRF-Token"] = token
+
+            client.event_hooks["request"].append(add_csrf_header)
+            return await stack.enter_async_context(client)
+
+        yield open_one

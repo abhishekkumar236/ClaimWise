@@ -1,15 +1,13 @@
 import asyncio
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
+from conftest import OpenBrowser
 from sqlalchemy import func, select
 
 from claimwise.core.password_hasher import PasswordHasher
 from claimwise.db.database import Database
-from claimwise.db.dependencies import get_sessions
-from claimwise.main import create_app
 from claimwise.modules.auth.models import RefreshToken
 from claimwise.modules.users.models import User
 from claimwise.modules.users.repository import UserRepository
@@ -18,22 +16,12 @@ PASSWORD = "long-enough-1"
 
 
 @pytest.fixture
-async def client(database: Database) -> AsyncIterator[httpx.AsyncClient]:
-    app = create_app()
-    app.dependency_overrides[get_sessions] = lambda: database.sessions  # every repository uses the test database
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        yield client
+async def client(open_browser: OpenBrowser) -> httpx.AsyncClient:
+    return await open_browser()
 
 
 async def signup(client: httpx.AsyncClient, username: str = "asha", email: str = "asha@example.com") -> httpx.Response:
     return await client.post("/auth/signup", json={"username": username, "email": email, "password": PASSWORD})
-
-
-async def me(client: httpx.AsyncClient, access_token: str) -> dict[str, Any]:
-    response = await client.get("/auth/me", headers={"Authorization": f"Bearer {access_token}"})
-    assert response.status_code == 200, response.text
-    body: dict[str, Any] = response.json()
-    return body
 
 
 async def count(database: Database, column: Any) -> int:
@@ -45,17 +33,17 @@ async def test_signup_logs_the_new_user_in(client: httpx.AsyncClient) -> None:
     response = await signup(client)
 
     assert response.status_code == 201
-    body = response.json()
-    assert set(body) == {"access_token", "refresh_token", "token_type", "expires_in"}
-    user = await me(client, body["access_token"])
+    user = response.json()
     assert (user["username"], user["email"]) == ("asha", "asha@example.com")
-    assert set(user) == {"id", "username", "email", "created_at", "updated_at"}  # no password, no hash
+    assert set(user) == {"id", "username", "email", "created_at", "updated_at"}  # no password, hash or tokens
+    assert set(client.cookies.keys()) == {"access_token", "refresh_token", "csrf_token"}
+    assert (await client.get("/auth/me")).json() == user
 
 
 async def test_the_signup_refresh_token_and_password_both_work(client: httpx.AsyncClient) -> None:
-    refresh_token = (await signup(client)).json()["refresh_token"]
+    await signup(client)
 
-    assert (await client.post("/auth/refresh", json={"refresh_token": refresh_token})).status_code == 200
+    assert (await client.post("/auth/refresh")).status_code == 204
     login = await client.post("/auth/login", json={"login": "asha", "password": PASSWORD})
     assert login.status_code == 200
 
@@ -63,7 +51,7 @@ async def test_the_signup_refresh_token_and_password_both_work(client: httpx.Asy
 async def test_the_database_stores_an_argon2_hash_not_the_password(
     client: httpx.AsyncClient, database: Database
 ) -> None:
-    user = await me(client, (await signup(client)).json()["access_token"])
+    user: dict[str, Any] = (await signup(client)).json()
 
     stored = await UserRepository(database.sessions).get(user["id"])
     assert stored is not None
@@ -72,7 +60,7 @@ async def test_the_database_stores_an_argon2_hash_not_the_password(
 
 
 async def test_email_is_stored_lowercase(client: httpx.AsyncClient, database: Database) -> None:
-    user = await me(client, (await signup(client, "asha", "Asha.K@Example.COM")).json()["access_token"])
+    user: dict[str, Any] = (await signup(client, "asha", "Asha.K@Example.COM")).json()
 
     assert user["email"] == "asha.k@example.com"
     stored = await UserRepository(database.sessions).get(user["id"])

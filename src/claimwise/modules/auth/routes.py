@@ -1,7 +1,14 @@
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
 
-from claimwise.modules.auth.dependencies import AuthServiceDep, CurrentUserDep
-from claimwise.modules.auth.schemas import LoginRequest, RefreshRequest, TokenResponse
+from fastapi import APIRouter, Cookie, HTTPException, Response, status
+
+from claimwise.modules.auth.cookies import REFRESH_COOKIE, REFRESH_COOKIE_PATH
+from claimwise.modules.auth.dependencies import (
+    AuthCookiesDep,
+    AuthServiceDep,
+    CurrentUserDep,
+)
+from claimwise.modules.auth.schemas import LoginRequest
 from claimwise.modules.auth.service import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
@@ -9,7 +16,13 @@ from claimwise.modules.auth.service import (
 from claimwise.modules.users.repository import EmailTakenError, UsernameTakenError
 from claimwise.modules.users.schemas import UserCreate, UserResponse
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix=REFRESH_COOKIE_PATH, tags=["auth"])
+
+# No session exists before these, so there is nothing for CSRF to abuse (see CsrfMiddleware).
+CSRF_EXEMPT_PATHS = frozenset({f"{router.prefix}/signup", f"{router.prefix}/login"})
+
+# Give it the default `= None` in the route, or a missing cookie is a 422 instead of reaching our own 401.
+RefreshCookie = Annotated[str | None, Cookie(alias=REFRESH_COOKIE)]
 
 _USERNAME_TAKEN = {"code": "username_taken", "message": "This username is already taken"}
 _EMAIL_TAKEN = {"code": "email_taken", "message": "An account with this email already exists"}
@@ -18,38 +31,53 @@ _INVALID_REFRESH_TOKEN = {"code": "invalid_refresh_token", "message": "Log in ag
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
-async def signup(body: UserCreate, auth: AuthServiceDep) -> TokenResponse:
-    """Creates an account and logs it in: the answer is the same token pair as /auth/login."""
+async def signup(body: UserCreate, auth: AuthServiceDep, cookies: AuthCookiesDep, response: Response) -> UserResponse:
+    """Creates an account and logs it in: sets the same cookies as /auth/login."""
     try:
-        return await auth.signup(body.username, body.email, body.password)
+        user, tokens = await auth.signup(body.username, body.email, body.password)
     except UsernameTakenError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN) from error
     except EmailTakenError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=_EMAIL_TAKEN) from error
+    cookies.set(response, tokens)
+    return UserResponse.model_validate(user)
 
 
 @router.post("/login")
-async def login(body: LoginRequest, auth: AuthServiceDep) -> TokenResponse:
+async def login(body: LoginRequest, auth: AuthServiceDep, cookies: AuthCookiesDep, response: Response) -> UserResponse:
+    """Sets the access_token, refresh_token and csrf_token cookies; the body is the user's profile."""
     try:
-        return await auth.login(body.login, body.password)
+        user, tokens = await auth.login(body.login, body.password)
     except InvalidCredentialsError as error:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=_INVALID_CREDENTIALS) from error
+    cookies.set(response, tokens)
+    return UserResponse.model_validate(user)
 
 
-@router.post("/refresh")
-async def refresh(body: RefreshRequest, auth: AuthServiceDep) -> TokenResponse:
-    """Swaps a refresh token for a new pair. The old refresh token stops working; reusing it logs the session out."""
+@router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
+async def refresh(
+    auth: AuthServiceDep, cookies: AuthCookiesDep, response: Response, refresh_token: RefreshCookie = None
+) -> None:
+    """Swaps the refresh_token cookie for new cookies. The old refresh token stops working; reusing it logs the
+    session out."""
+    if refresh_token is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=_INVALID_REFRESH_TOKEN)
     try:
-        return await auth.refresh(body.refresh_token)
+        tokens = await auth.refresh(refresh_token)
     except InvalidRefreshTokenError as error:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=_INVALID_REFRESH_TOKEN) from error
+    cookies.set(response, tokens)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(body: RefreshRequest, auth: AuthServiceDep) -> None:
-    """Ends this login session. Always 204, even for an unknown token: safe to repeat.
+async def logout(
+    auth: AuthServiceDep, cookies: AuthCookiesDep, response: Response, refresh_token: RefreshCookie = None
+) -> None:
+    """Ends this login session and clears the cookies. Always 204, even without a session: safe to repeat.
     An access token already handed out keeps working until it expires (at most access_token_minutes)."""
-    await auth.logout(body.refresh_token)
+    if refresh_token is not None:
+        await auth.logout(refresh_token)
+    cookies.clear(response)
 
 
 @router.get("/me")

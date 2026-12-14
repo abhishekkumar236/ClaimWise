@@ -2,11 +2,12 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import APIKeyCookie
 
 from claimwise.core.config import get_settings
 from claimwise.core.dependencies import PasswordHasherDep
 from claimwise.db.dependencies import SessionsDep
+from claimwise.modules.auth.cookies import ACCESS_COOKIE, AuthCookies
 from claimwise.modules.auth.repository import RefreshTokenRepository
 from claimwise.modules.auth.service import AuthService
 from claimwise.modules.auth.token_service import InvalidTokenError, TokenService
@@ -41,18 +42,30 @@ def get_auth_service(
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
-# auto_error=False: we answer a missing header ourselves, with our own error code.
-_bearer = HTTPBearer(auto_error=False)
+
+def get_auth_cookies() -> AuthCookies:
+    settings = get_settings()
+    return AuthCookies(
+        settings.cookie_secure,
+        timedelta(minutes=settings.access_token_minutes),
+        timedelta(days=settings.refresh_token_days),
+    )
 
 
-async def get_current_user(
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)], auth: AuthServiceDep
-) -> User:
-    """Add `user: CurrentUserDep` to any route to require login. 401 without a valid access token."""
-    if credentials is None:
-        raise _unauthorized("not_authenticated", "Send an access token: Authorization: Bearer <token>")
+AuthCookiesDep = Annotated[AuthCookies, Depends(get_auth_cookies)]
+
+# Reads the access_token cookie (and shows the login cookie in /docs). auto_error=False: we answer a missing cookie
+# ourselves, with our own error code.
+_access_cookie = APIKeyCookie(name=ACCESS_COOKIE, auto_error=False)
+
+
+async def get_current_user(access_token: Annotated[str | None, Depends(_access_cookie)], auth: AuthServiceDep) -> User:
+    """Add `user: CurrentUserDep` to any route to require login. 401 without a valid access_token cookie;
+    the web app then calls POST /auth/refresh, and on another 401 shows the login page."""
+    if access_token is None:
+        raise _unauthorized("not_authenticated", "Log in first")
     try:
-        return await auth.current_user(credentials.credentials)
+        return await auth.current_user(access_token)
     except InvalidTokenError as error:
         raise _unauthorized("invalid_token", "The access token is invalid or has expired") from error
 
@@ -61,6 +74,4 @@ CurrentUserDep = Annotated[User, Depends(get_current_user)]
 
 
 def _unauthorized(code: str, message: str) -> HTTPException:
-    # The WWW-Authenticate header is what the HTTP standard asks for on a 401: it names the scheme to use.
-    detail = {"code": code, "message": message}
-    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail=detail, headers={"WWW-Authenticate": "Bearer"})
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail={"code": code, "message": message})

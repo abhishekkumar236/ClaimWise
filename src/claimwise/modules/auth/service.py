@@ -1,8 +1,8 @@
+from dataclasses import dataclass
 from datetime import timedelta
 
 from claimwise.core.password_hasher import PasswordHasher
 from claimwise.modules.auth.repository import RefreshTokenRepository
-from claimwise.modules.auth.schemas import TokenResponse
 from claimwise.modules.auth.token_service import InvalidTokenError, TokenService
 from claimwise.modules.users.models import User
 from claimwise.modules.users.service import UserNotFoundError, UserService
@@ -14,6 +14,14 @@ class InvalidCredentialsError(Exception):
 
 class InvalidRefreshTokenError(Exception):
     pass
+
+
+@dataclass(frozen=True)
+class SessionTokens:
+    """A login session's two tokens. How they reach the client (cookies) is the routes' job, not the service's."""
+
+    access_token: str
+    refresh_token: str
 
 
 class AuthService:
@@ -37,27 +45,27 @@ class AuthService:
         self._refresh_tokens = refresh_tokens
         self._refresh_token_ttl = refresh_token_ttl
 
-    async def signup(self, username: str, email: str, password: str) -> TokenResponse:
+    async def signup(self, username: str, email: str, password: str) -> tuple[User, SessionTokens]:
         """Creates the account and logs it in. UsernameTakenError or EmailTakenError if either is taken."""
         user = await self._users.create_user(username, email, password)
-        return await self._start_session(user.id)
+        return user, await self._start_session(user.id)
 
-    async def login(self, login: str, password: str) -> TokenResponse:
+    async def login(self, login: str, password: str) -> tuple[User, SessionTokens]:
         user = await self._users.find_user_by_login(login)
         if user is None:
             await self._password_hasher.verify(self._DUMMY_HASH, password)
             raise InvalidCredentialsError
         if not await self._password_hasher.verify(user.password_hash, password):
             raise InvalidCredentialsError
-        return await self._start_session(user.id)
+        return user, await self._start_session(user.id)
 
-    async def refresh(self, refresh_token: str) -> TokenResponse:
+    async def refresh(self, refresh_token: str) -> SessionTokens:
         new_token, new_hash = self._tokens.new_refresh_token()
         old_hash = self._tokens.hash_refresh_token(refresh_token)
         user_id = await self._refresh_tokens.rotate(old_hash, new_hash, self._refresh_token_ttl)
         if user_id is None:
             raise InvalidRefreshTokenError
-        return self._token_response(user_id, new_token)
+        return self._session_tokens(user_id, new_token)
 
     async def logout(self, refresh_token: str) -> None:
         await self._refresh_tokens.revoke_family(self._tokens.hash_refresh_token(refresh_token))
@@ -70,15 +78,11 @@ class AuthService:
         except UserNotFoundError as error:
             raise InvalidTokenError from error
 
-    async def _start_session(self, user_id: int) -> TokenResponse:
+    async def _start_session(self, user_id: int) -> SessionTokens:
         """A new login session: a fresh refresh-token family plus an access token."""
         refresh_token, refresh_hash = self._tokens.new_refresh_token()
         await self._refresh_tokens.add(user_id, refresh_hash, self._refresh_token_ttl)
-        return self._token_response(user_id, refresh_token)
+        return self._session_tokens(user_id, refresh_token)
 
-    def _token_response(self, user_id: int, refresh_token: str) -> TokenResponse:
-        return TokenResponse(
-            access_token=self._tokens.create_access_token(user_id),
-            refresh_token=refresh_token,
-            expires_in=int(self._tokens.access_token_ttl.total_seconds()),
-        )
+    def _session_tokens(self, user_id: int, refresh_token: str) -> SessionTokens:
+        return SessionTokens(access_token=self._tokens.create_access_token(user_id), refresh_token=refresh_token)
