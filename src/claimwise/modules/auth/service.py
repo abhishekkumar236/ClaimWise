@@ -3,8 +3,8 @@ from datetime import timedelta
 
 from claimwise.core.password_hasher import PasswordHasher
 from claimwise.modules.auth.repository import RefreshTokenRepository
-from claimwise.modules.auth.token_service import InvalidTokenError, TokenService
-from claimwise.modules.users.models import User
+from claimwise.modules.auth.token_service import TokenService
+from claimwise.modules.users.models import Role, User
 from claimwise.modules.users.service import UserNotFoundError, UserService
 
 
@@ -25,7 +25,7 @@ class SessionTokens:
 
 
 class AuthService:
-    """Signup, login, refresh, logout, and who is calling (from an access token)."""
+    """Signup, login, refresh and logout."""
 
     # Hash of a random throwaway string, made with the same Argon2 settings as real hashes. Checking a password
     # against it when the login is unknown makes that answer take as long as a wrong password.
@@ -48,7 +48,7 @@ class AuthService:
     async def signup(self, username: str, email: str, password: str) -> tuple[User, SessionTokens]:
         """Creates the account and logs it in. UsernameTakenError or EmailTakenError if either is taken."""
         user = await self._users.create_user(username, email, password)
-        return user, await self._start_session(user.id)
+        return user, await self._start_session(user)
 
     async def login(self, login: str, password: str) -> tuple[User, SessionTokens]:
         user = await self._users.find_user_by_login(login)
@@ -57,7 +57,7 @@ class AuthService:
             raise InvalidCredentialsError
         if not await self._password_hasher.verify(user.password_hash, password):
             raise InvalidCredentialsError
-        return user, await self._start_session(user.id)
+        return user, await self._start_session(user)
 
     async def refresh(self, refresh_token: str) -> SessionTokens:
         new_token, new_hash = self._tokens.new_refresh_token()
@@ -65,24 +65,22 @@ class AuthService:
         user_id = await self._refresh_tokens.rotate(old_hash, new_hash, self._refresh_token_ttl)
         if user_id is None:
             raise InvalidRefreshTokenError
-        return self._session_tokens(user_id, new_token)
+        # The role is read fresh here, so a promotion or demotion reaches the access token at the next refresh.
+        try:
+            user = await self._users.get_user(user_id)
+        except UserNotFoundError as error:  # deleted between the two queries; its tokens are gone too
+            raise InvalidRefreshTokenError from error
+        return self._session_tokens(user, new_token)
 
     async def logout(self, refresh_token: str) -> None:
         await self._refresh_tokens.revoke_family(self._tokens.hash_refresh_token(refresh_token))
 
-    async def current_user(self, access_token: str) -> User:
-        """The user an access token belongs to; InvalidTokenError if the token is bad or the user was deleted."""
-        user_id = self._tokens.read_access_token(access_token)
-        try:
-            return await self._users.get_user(user_id)
-        except UserNotFoundError as error:
-            raise InvalidTokenError from error
-
-    async def _start_session(self, user_id: int) -> SessionTokens:
+    async def _start_session(self, user: User) -> SessionTokens:
         """A new login session: a fresh refresh-token family plus an access token."""
         refresh_token, refresh_hash = self._tokens.new_refresh_token()
-        await self._refresh_tokens.add(user_id, refresh_hash, self._refresh_token_ttl)
-        return self._session_tokens(user_id, refresh_token)
+        await self._refresh_tokens.add(user.id, refresh_hash, self._refresh_token_ttl)
+        return self._session_tokens(user, refresh_token)
 
-    def _session_tokens(self, user_id: int, refresh_token: str) -> SessionTokens:
-        return SessionTokens(access_token=self._tokens.create_access_token(user_id), refresh_token=refresh_token)
+    def _session_tokens(self, user: User, refresh_token: str) -> SessionTokens:
+        access_token = self._tokens.create_access_token(user.id, Role(user.role))
+        return SessionTokens(access_token=access_token, refresh_token=refresh_token)

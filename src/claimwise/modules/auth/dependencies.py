@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import APIKeyCookie
 
 from claimwise.core.config import get_settings
@@ -10,9 +10,9 @@ from claimwise.db.dependencies import SessionsDep
 from claimwise.modules.auth.cookies import ACCESS_COOKIE, AuthCookies
 from claimwise.modules.auth.repository import RefreshTokenRepository
 from claimwise.modules.auth.service import AuthService
-from claimwise.modules.auth.token_service import InvalidTokenError, TokenService
+from claimwise.modules.auth.token_service import Identity, TokenService
 from claimwise.modules.users.dependencies import UserServiceDep
-from claimwise.modules.users.models import User
+from claimwise.modules.users.models import Role
 
 
 def get_token_service() -> TokenService:
@@ -59,18 +59,29 @@ AuthCookiesDep = Annotated[AuthCookies, Depends(get_auth_cookies)]
 _access_cookie = APIKeyCookie(name=ACCESS_COOKIE, auto_error=False)
 
 
-async def get_current_user(access_token: Annotated[str | None, Depends(_access_cookie)], auth: AuthServiceDep) -> User:
-    """Add `user: CurrentUserDep` to any route to require login. 401 without a valid access_token cookie;
-    the web app then calls POST /auth/refresh, and on another 401 shows the login page."""
+def get_identity(request: Request, access_token: Annotated[str | None, Depends(_access_cookie)]) -> Identity:
+    """Add `me: LoggedInDep` to a route to require login. No database call: AuthMiddleware already checked the token.
+    401 -> the web app calls POST /auth/refresh, and on another 401 shows the login page."""
+    identity: Identity | None = getattr(request.state, "identity", None)  # set by AuthMiddleware
+    if identity is not None:
+        return identity
     if access_token is None:
         raise _unauthorized("not_authenticated", "Log in first")
-    try:
-        return await auth.current_user(access_token)
-    except InvalidTokenError as error:
-        raise _unauthorized("invalid_token", "The access token is invalid or has expired") from error
+    raise _unauthorized("invalid_token", "The access token is invalid or has expired")
 
 
-CurrentUserDep = Annotated[User, Depends(get_current_user)]
+LoggedInDep = Annotated[Identity, Depends(get_identity)]
+
+
+def require_admin(identity: LoggedInDep) -> Identity:
+    """Add `admin: AdminDep` to a route that only admins may use. 401 without login, 403 for a normal user:
+    who may do this is a public rule, not a secret, so 403 rather than 404."""
+    if identity.role != Role.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "admin_required", "message": "Only admins can do this"})
+    return identity
+
+
+AdminDep = Annotated[Identity, Depends(require_admin)]
 
 
 def _unauthorized(code: str, message: str) -> HTTPException:

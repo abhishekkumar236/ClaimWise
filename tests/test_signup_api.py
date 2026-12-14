@@ -35,7 +35,8 @@ async def test_signup_logs_the_new_user_in(client: httpx.AsyncClient) -> None:
     assert response.status_code == 201
     user = response.json()
     assert (user["username"], user["email"]) == ("asha", "asha@example.com")
-    assert set(user) == {"id", "username", "email", "created_at", "updated_at"}  # no password, hash or tokens
+    assert set(user) == {"id", "username", "email", "role", "created_at", "updated_at"}  # no password, hash or tokens
+    assert user["role"] == "user"
     assert set(client.cookies.keys()) == {"access_token", "refresh_token", "csrf_token"}
     assert (await client.get("/auth/me")).json() == user
 
@@ -98,6 +99,14 @@ async def test_the_same_email_in_any_case_is_409(client: httpx.AsyncClient) -> N
 )
 async def test_invalid_input_is_422(client: httpx.AsyncClient, body: dict[str, str]) -> None:
     assert (await client.post("/auth/signup", json=body)).status_code == 422
+
+
+async def test_a_role_sent_at_signup_is_ignored(client: httpx.AsyncClient) -> None:
+    body = {"username": "asha", "email": "asha@example.com", "password": PASSWORD, "role": "admin"}
+
+    response = await client.post("/auth/signup", json=body)
+    assert response.status_code == 201 and response.json()["role"] == "user"
+    assert (await client.get("/users")).status_code == 403  # and the token says "user" too
 
 
 async def test_users_can_no_longer_be_created_through_the_users_api(client: httpx.AsyncClient) -> None:

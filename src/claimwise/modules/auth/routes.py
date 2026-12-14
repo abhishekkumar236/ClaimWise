@@ -6,15 +6,17 @@ from claimwise.modules.auth.cookies import REFRESH_COOKIE, REFRESH_COOKIE_PATH
 from claimwise.modules.auth.dependencies import (
     AuthCookiesDep,
     AuthServiceDep,
-    CurrentUserDep,
+    LoggedInDep,
 )
 from claimwise.modules.auth.schemas import LoginRequest
 from claimwise.modules.auth.service import (
     InvalidCredentialsError,
     InvalidRefreshTokenError,
 )
+from claimwise.modules.users.dependencies import UserServiceDep
 from claimwise.modules.users.repository import EmailTakenError, UsernameTakenError
 from claimwise.modules.users.schemas import UserCreate, UserResponse
+from claimwise.modules.users.service import UserNotFoundError
 
 router = APIRouter(prefix=REFRESH_COOKIE_PATH, tags=["auth"])
 
@@ -28,6 +30,7 @@ _USERNAME_TAKEN = {"code": "username_taken", "message": "This username is alread
 _EMAIL_TAKEN = {"code": "email_taken", "message": "An account with this email already exists"}
 _INVALID_CREDENTIALS = {"code": "invalid_credentials", "message": "Wrong username, email or password"}
 _INVALID_REFRESH_TOKEN = {"code": "invalid_refresh_token", "message": "Log in again"}
+_INVALID_TOKEN = {"code": "invalid_token", "message": "The access token is invalid or has expired"}
 
 
 @router.post("/signup", status_code=status.HTTP_201_CREATED)
@@ -81,5 +84,9 @@ async def logout(
 
 
 @router.get("/me")
-async def me(user: CurrentUserDep) -> UserResponse:
-    return UserResponse.model_validate(user)
+async def me(me: LoggedInDep, users: UserServiceDep) -> UserResponse:
+    """The full profile, read from the database (the token only holds the id and role)."""
+    try:
+        return UserResponse.model_validate(await users.get_user(me.user_id))
+    except UserNotFoundError as error:  # deleted while the access token is still valid
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=_INVALID_TOKEN) from error

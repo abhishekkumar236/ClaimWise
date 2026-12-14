@@ -85,11 +85,11 @@ async def test_cookies_are_secure_when_cookie_secure_is_on(app: FastAPI, browser
     assert len(cookies) == 3 and all("Secure" in header for header in cookies.values())
 
 
-async def test_the_access_token_carries_the_user_id_and_expiry(browser: httpx.AsyncClient) -> None:
+async def test_the_access_token_carries_the_user_id_role_and_expiry(browser: httpx.AsyncClient) -> None:
     access_token = browser.cookies["access_token"]
 
     claims: dict[str, Any] = jwt.decode(access_token, options={"verify_signature": False})  # reading only, to inspect
-    assert claims["sub"] == "1" and claims["type"] == "access"
+    assert (claims["sub"], claims["type"], claims["role"]) == ("1", "access", "user")
     assert claims["exp"] - claims["iat"] == 15 * 60
 
 
@@ -130,16 +130,22 @@ async def test_a_bearer_header_is_no_longer_accepted(browser: httpx.AsyncClient,
     assert response.json()["detail"]["code"] == "not_authenticated"
 
 
+REAL_SECRET = get_settings().jwt_secret.get_secret_value()
+
+
 def forged(secret: str = "another-secret-that-is-long-enough-123", **claims: Any) -> str:
-    return jwt.encode({"sub": "1", "type": "access", "iat": 1, "exp": 4_000_000_000, **claims}, secret, "HS256")
+    payload = {"sub": "1", "type": "access", "role": "admin", "iat": 1, "exp": 4_000_000_000, **claims}
+    return jwt.encode({name: value for name, value in payload.items() if value is not None}, secret, "HS256")
 
 
 @pytest.mark.parametrize(
     "access_token",
     [
         "not-a-jwt",
-        forged(),  # signed with someone else's key
-        jwt.encode({"sub": "1", "type": "access", "iat": 1, "exp": 4_000_000_000}, "", "none"),  # unsigned
+        forged(),  # someone made themselves admin, but can't sign with our key
+        jwt.encode({"sub": "1", "type": "access", "role": "admin", "iat": 1, "exp": 4_000_000_000}, "", "none"),
+        forged(REAL_SECRET, role=None),  # our key, but no role (the token format before roles)
+        forged(REAL_SECRET, role="superuser"),  # our key, but not a role we know
     ],
 )
 async def test_bad_access_tokens_are_401(browser: httpx.AsyncClient, open_browser: OpenBrowser, access_token: str) -> None:
@@ -162,6 +168,15 @@ async def test_an_expired_access_token_is_401(app: FastAPI, browser: httpx.Async
     await login(browser)  # the new access token is already expired
 
     assert (await browser.get("/auth/me")).status_code == 401
+
+
+async def test_a_bad_access_cookie_does_not_block_public_routes(open_browser: OpenBrowser) -> None:
+    """AuthMiddleware only reads the token; it refuses nothing. Routes decide (LoggedInDep, AdminDep)."""
+    client = await open_browser()
+    headers = {"Cookie": "access_token=not-a-jwt"}
+
+    assert (await client.get("/health", headers=headers)).status_code == 200
+    assert (await client.post("/auth/login", json={"login": "x" * 3, "password": "y"}, headers=headers)).status_code == 401
 
 
 async def test_an_access_token_of_a_deleted_user_is_401(browser: httpx.AsyncClient) -> None:

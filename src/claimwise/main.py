@@ -7,7 +7,9 @@ from fastapi import FastAPI
 
 from claimwise.core.config import get_settings
 from claimwise.db.database import Database
+from claimwise.modules.auth.auth_middleware import AuthMiddleware
 from claimwise.modules.auth.csrf_middleware import CsrfMiddleware
+from claimwise.modules.auth.dependencies import get_token_service
 from claimwise.modules.auth.routes import CSRF_EXEMPT_PATHS
 from claimwise.modules.auth.routes import router as auth_router
 from claimwise.modules.documents.routes import router as documents_router
@@ -31,6 +33,7 @@ def create_app() -> FastAPI:
     # Files go under ./data (relative to the folder the app starts in, like .env); the key adds "uploads/…".
     app.state.storage = LocalStorage(Path("data"))
     app.add_middleware(CsrfMiddleware, exempt_paths=CSRF_EXEMPT_PATHS)
+    app.add_middleware(AuthMiddleware, tokens=get_token_service())
     app.include_router(documents_router)
     app.include_router(users_router)
     app.include_router(auth_router)

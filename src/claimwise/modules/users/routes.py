@@ -2,7 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
-from claimwise.modules.auth.dependencies import CurrentUserDep
+from claimwise.modules.auth.dependencies import AdminDep, LoggedInDep
 from claimwise.modules.users.dependencies import UserServiceDep
 from claimwise.modules.users.repository import EmailTakenError, UsernameTakenError
 from claimwise.modules.users.schemas import UserResponse, UserUpdate
@@ -18,10 +18,10 @@ _USERNAME_TAKEN = {"code": "username_taken", "message": "This username is alread
 _EMAIL_TAKEN = {"code": "email_taken", "message": "An account with this email already exists"}
 
 
-async def get_own_user_id(user_id: UserId, user: CurrentUserDep) -> int:
-    """The id in the path, if it is the logged-in user's own. No token: 401 (from CurrentUserDep).
+async def get_own_user_id(user_id: UserId, me: LoggedInDep) -> int:
+    """The id in the path, if it is the logged-in user's own (from the token: no database call). No login: 401.
     Someone else's id: 404, the same answer as an id that doesn't exist."""
-    if user_id != user.id:
+    if user_id != me.user_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND)
     return user_id
 
@@ -30,7 +30,8 @@ OwnUserId = Annotated[int, Depends(get_own_user_id)]
 
 
 @router.get("")
-async def list_users(
+async def list_users(  # admins only; users see themselves at /auth/me
+    admin: AdminDep,
     service: UserServiceDep,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
@@ -39,7 +40,7 @@ async def list_users(
 
 
 @router.get("/{user_id}")
-async def get_user(user_id: UserId, service: UserServiceDep) -> UserResponse:
+async def get_user(user_id: UserId, admin: AdminDep, service: UserServiceDep) -> UserResponse:
     try:
         return UserResponse.model_validate(await service.get_user(user_id))
     except UserNotFoundError as error:

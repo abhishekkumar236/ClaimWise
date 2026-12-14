@@ -69,6 +69,12 @@ class UserRepository:
                 raise  # some other constraint: not a "taken" case, keep the original error
             raise taken from error
 
+    async def set_role(self, user_id: int, role: str) -> bool:
+        """False when no such user. The ck_users_role CHECK refuses anything but 'user' or 'admin'."""
+        statement = update(User).where(User.id == user_id).values(role=role).returning(User.id)
+        async with self._sessions.begin() as session:
+            return (await session.execute(statement)).one_or_none() is not None
+
     async def delete(self, user_id: int) -> bool:
         async with self._sessions.begin() as session:
             return (await session.execute(delete(User).where(User.id == user_id).returning(User.id))).one_or_none() is not None

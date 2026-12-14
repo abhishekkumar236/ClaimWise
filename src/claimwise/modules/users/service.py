@@ -1,5 +1,5 @@
 from claimwise.core.password_hasher import PasswordHasher
-from claimwise.modules.users.models import User
+from claimwise.modules.users.models import Role, User
 from claimwise.modules.users.repository import (
     UsernameTakenError,
     UserRepository,
@@ -93,6 +93,16 @@ class UserService:
             raise UserNotFoundError(user_id)
 
         return user
+
+    async def set_role(self, username: str, role: Role) -> bool:
+        """Gives the user this role. False if they already had it (nothing written); UserNotFoundError if no such user.
+        The user's access token keeps the old role until their next refresh (at most access_token_minutes)."""
+        user = await self.get_user_by_username(username)
+        if user.role == role:
+            return False
+        if not await self._repository.set_role(user.id, role):
+            raise UserNotFoundError(username)  # deleted between the two queries
+        return True
 
     async def delete_user(self, user_id: int) -> None:
 
