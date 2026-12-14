@@ -3,8 +3,8 @@ from datetime import UTC, datetime
 
 from helpers import add_document, build_html
 
-from claimwise.documents.document import DocumentStatus
-from claimwise.documents.document_repository import DocumentRepository
+from claimwise.modules.documents.models import DocumentStatus
+from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.storage.local_storage import LocalStorage
 
 

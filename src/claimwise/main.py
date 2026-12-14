@@ -1,16 +1,15 @@
-from collections.abc import AsyncGenerator 
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
 
-from claimwise.api.documents.documents_router import router as documents_router
-from claimwise.api.upload.files_upload import router as upload_router
-from claimwise.api.upload.upload_service import UploadService
 from claimwise.core.config import get_settings
 from claimwise.db.database import Database
-from claimwise.documents.document_repository import DocumentRepository
+from claimwise.modules.auth.routes import router as auth_router
+from claimwise.modules.documents.routes import router as documents_router
+from claimwise.modules.users.routes import router as users_router
 from claimwise.storage.local_storage import LocalStorage
 
 
@@ -24,12 +23,14 @@ def create_app() -> FastAPI:
         await database.close()  # on shutdown: close the database connections
 
     app = FastAPI(lifespan=lifespan)
-    documents = DocumentRepository(database.sessions)
-    app.state.documents = documents
+    # Only shared infrastructure lives here; each module builds its repositories and services
+    # in its own dependencies.py from these.
+    app.state.database = database
     # Files go under ./data (relative to the folder the app starts in, like .env); the key adds "uploads/…".
-    app.state.upload_service = UploadService(LocalStorage(Path("data")), documents)
-    app.include_router(upload_router)
+    app.state.storage = LocalStorage(Path("data"))
     app.include_router(documents_router)
+    app.include_router(users_router)
+    app.include_router(auth_router)
 
     @app.get("/health")
     def health() -> dict[str, str]:

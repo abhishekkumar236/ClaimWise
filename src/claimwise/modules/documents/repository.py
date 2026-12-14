@@ -6,8 +6,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, update
 
 from claimwise.db.database import SessionFactory
-from claimwise.documents.document import Document, DocumentStatus
 from claimwise.ingestion.parser import FileType
+from claimwise.modules.documents.models import Document, DocumentStatus
 
 
 @dataclass(frozen=True)

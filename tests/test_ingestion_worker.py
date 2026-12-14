@@ -15,10 +15,10 @@ from helpers import (
 from qdrant_client import models
 from sqlalchemy import update
 
-from claimwise.documents.document import Document, DocumentStatus
-from claimwise.documents.document_repository import DocumentRepository
 from claimwise.embeddings.embedder import EmbeddingError
 from claimwise.embeddings.qdrant_store import QdrantStore
+from claimwise.modules.documents.models import Document, DocumentStatus
+from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.storage.local_storage import LocalStorage
 from claimwise.workers.cpu_pool import CpuPool
 

@@ -6,18 +6,21 @@ import httpx
 import pytest
 from helpers import build_pdf, policy_lines
 
-from claimwise.api.upload.upload_service import UploadService
-from claimwise.documents.document import Document
-from claimwise.documents.document_repository import DocumentRepository
 from claimwise.main import create_app
+from claimwise.modules.documents.dependencies import get_document_repository
+from claimwise.modules.documents.models import Document
+from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.documents.service import UploadService
+from claimwise.storage.dependencies import get_storage
 from claimwise.storage.local_storage import LocalStorage
 
 
 @pytest.fixture
 async def client(repository: DocumentRepository, storage: LocalStorage) -> AsyncIterator[httpx.AsyncClient]:
     app = create_app()
-    app.state.documents = repository  # the test database instead of the app's
-    app.state.upload_service = UploadService(storage, repository)
+    # The test database and a temp folder instead of the app's.
+    app.dependency_overrides[get_document_repository] = lambda: repository
+    app.dependency_overrides[get_storage] = lambda: storage
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         yield client
 

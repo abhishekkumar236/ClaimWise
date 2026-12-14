@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     embedding_concurrency: int = Field(default=2, ge=1)                     # embedding requests at once per worker
     job_max_attempts: int = Field(default=5, ge=1)
     job_lease_seconds: int = Field(default=600, ge=30)                      # a job not finished by then is taken by another worker
+
+    # Login tokens. SecretStr keeps the key out of logs and error messages (it prints as '**********').
+    jwt_secret: SecretStr = Field(min_length=32)                            # signs access tokens; anyone with it can forge one
+    access_token_minutes: int = Field(default=15, ge=1, le=60)              # an access token works this long, even after logout
+    refresh_token_days: int = Field(default=30, ge=1, le=90)                # stay logged in this long without using the app
 
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"

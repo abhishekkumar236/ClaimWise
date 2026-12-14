@@ -1,12 +1,11 @@
 from pathlib import Path
 from typing import ClassVar
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-from pydantic import BaseModel
-
-from claimwise.documents.document import Document, DocumentStatus
-from claimwise.documents.document_repository import DocumentRepository
 from claimwise.ingestion.parser import FileType
+from claimwise.modules.documents.models import Document, DocumentStatus
+from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.documents.schemas import UploadedFile
 from claimwise.storage.storage import Storage
 
 
@@ -17,15 +16,6 @@ class UploadError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
-
-
-class UploadedFile(BaseModel):
-    document_id: UUID  # use it to follow processing: GET /documents/{document_id}
-    status: DocumentStatus
-    key: str  # where the file lives in storage; use it to read the file later
-    file_name: str  # the name the user's file had, for display only
-    file_type: FileType
-    size_bytes: int
 
 
 class UploadService:

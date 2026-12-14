@@ -3,7 +3,7 @@ import logging
 import random
 import time
 
-from claimwise.documents.document_repository import ClaimedJob, DocumentRepository
+from claimwise.modules.documents.repository import ClaimedJob, DocumentRepository
 from claimwise.workers.ingestion_pipeline import IngestionPipeline, JobError
 
 logger = logging.getLogger(__name__)

@@ -4,10 +4,10 @@ from concurrent.futures.process import BrokenProcessPool
 from itertools import batched
 from uuid import uuid5
 
-from claimwise.documents.document_repository import ClaimedJob
 from claimwise.embeddings.embedder import Embedder, EmbeddingError
 from claimwise.embeddings.qdrant_store import QdrantStore, VectorData
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
+from claimwise.modules.documents.repository import ClaimedJob
 from claimwise.storage.storage import Storage
 from claimwise.workers.cpu_pool import CpuPool
 

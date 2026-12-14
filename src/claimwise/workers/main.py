@@ -6,11 +6,11 @@ from types import FrameType
 
 from claimwise.core.config import get_settings
 from claimwise.db.database import Database
-from claimwise.documents.document_repository import DocumentRepository
 from claimwise.embeddings.openrouter_embedder import OpenRouterEmbedder
 from claimwise.embeddings.qdrant_store import QdrantStore
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
 from claimwise.ingestion.text_chunker import TextChunker
+from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.storage.local_storage import LocalStorage
 from claimwise.workers.cpu_pool import CpuPool
 from claimwise.workers.ingestion_pipeline import IngestionPipeline

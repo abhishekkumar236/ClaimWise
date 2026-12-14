@@ -8,13 +8,13 @@ from uuid import UUID, uuid4
 
 from docx import Document as DocxDocument
 
-from claimwise.documents.document import Document, DocumentStatus
-from claimwise.documents.document_repository import DocumentRepository
 from claimwise.embeddings.embedder import Embedder, EmbeddingError
 from claimwise.embeddings.qdrant_store import QdrantStore
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
 from claimwise.ingestion.parser import FileType
 from claimwise.ingestion.text_chunker import TextChunker
+from claimwise.modules.documents.models import Document, DocumentStatus
+from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.storage.storage import Storage
 from claimwise.workers.cpu_pool import CpuPool
 from claimwise.workers.ingestion_pipeline import IngestionPipeline

@@ -15,9 +15,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from claimwise.core.config import get_settings
 from claimwise.db.base import Base
 from claimwise.db.database import Database
-from claimwise.documents.document import Document  # noqa: F401  (registers the table)
-from claimwise.documents.document_repository import DocumentRepository
 from claimwise.embeddings.qdrant_store import QdrantStore
+from claimwise.modules.auth.models import RefreshToken  # noqa: F401  (registers the table)
+from claimwise.modules.documents.models import Document  # noqa: F401  (registers the table)
+from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.users.models import User  # noqa: F401  (registers the table)
 from claimwise.storage.local_storage import LocalStorage
 from claimwise.workers.cpu_pool import CpuPool
 
@@ -49,7 +51,7 @@ def database_url() -> str:
 async def database(database_url: str) -> AsyncIterator[Database]:
     database = Database(database_url)
     async with database.sessions.begin() as session:
-        await session.execute(text("TRUNCATE documents"))
+        await session.execute(text("TRUNCATE documents, refresh_tokens, users RESTART IDENTITY"))
     yield database
     await database.close()
 
