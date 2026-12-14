@@ -1,7 +1,8 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, status
 
+from claimwise.modules.auth.dependencies import get_identity
 from claimwise.modules.documents.dependencies import (
     DocumentRepositoryDep,
     UploadServiceDep,
@@ -9,7 +10,8 @@ from claimwise.modules.documents.dependencies import (
 from claimwise.modules.documents.schemas import DocumentView, UploadedFile
 from claimwise.modules.documents.service import UploadError, UploadService
 
-router = APIRouter(tags=["documents"])
+# Every documents route needs a login (401 without one). Who may see which document comes with ownership in M2.
+router = APIRouter(prefix="/documents", tags=["documents"], dependencies=[Depends(get_identity)])
 
 _STATUS_BY_CODE = {
     "unsupported_type": status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -19,7 +21,7 @@ _STATUS_BY_CODE = {
 }
 
 
-@router.post("/upload", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED)
 async def upload_file(file: UploadFile, service: UploadServiceDep) -> UploadedFile:
     # One byte more than allowed is enough to tell the file is too big, without reading all of it.
     content = await file.read(UploadService.MAX_FILE_BYTES + 1)
@@ -30,7 +32,7 @@ async def upload_file(file: UploadFile, service: UploadServiceDep) -> UploadedFi
         raise HTTPException(_STATUS_BY_CODE[error.code], detail=detail) from error
 
 
-@router.get("/documents/{document_id}")
+@router.get("/{document_id}")
 async def get_document(document_id: UUID, documents: DocumentRepositoryDep) -> DocumentView:
     document = await documents.get(document_id)
     if document is None:

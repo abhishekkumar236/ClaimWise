@@ -4,23 +4,24 @@ from typing import Literal
 
 from fastapi import Response
 
+from claimwise.core.api import API_PREFIX
 from claimwise.modules.auth.service import SessionTokens
 
 ACCESS_COOKIE = "access_token"
 REFRESH_COOKIE = "refresh_token"
 CSRF_COOKIE = "csrf_token"
 CSRF_HEADER = "X-CSRF-Token"
-# The refresh cookie is sent only to the auth routes (refresh, logout), not with every request. Keep equal to the
-# auth router's prefix.
-REFRESH_COOKIE_PATH = "/auth"
+# The refresh cookie is sent only to the auth routes (refresh, logout), not with every request. Keep equal to where
+# the auth router is mounted: API_PREFIX + its prefix "/auth".
+REFRESH_COOKIE_PATH = f"{API_PREFIX}/auth"
 
 
 class AuthCookies:
     """Puts a login session into cookies and clears it again.
 
-    | cookie        | value  | scripts can read | SameSite | path  | lifetime |
-    | access_token  | JWT    | no (httpOnly)    | Lax      | /     | 15 min   |
-    | refresh_token | random | no (httpOnly)    | Strict   | /auth | 30 days  |
+    | cookie        | value  | scripts can read | SameSite | path         | lifetime |
+    | access_token  | JWT    | no (httpOnly)    | Lax      | /            | 15 min   |
+    | refresh_token | random | no (httpOnly)    | Strict   | /api/v1/auth | 30 days  |
     | csrf_token    | random | yes: the web app copies it into the X-CSRF-Token header | Lax | / | 30 days |
     """
 

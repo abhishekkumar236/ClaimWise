@@ -50,6 +50,18 @@ async def get_me_with(open_browser: OpenBrowser, access_token: str) -> httpx.Res
     return await client.get("/auth/me", headers={"Cookie": f"access_token={access_token}"})
 
 
+# --- paths ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path"), [("POST", "/auth/login"), ("GET", "/auth/me"), ("GET", "/users"), ("POST", "/upload")]
+)
+async def test_the_api_lives_only_under_api_v1(open_browser: OpenBrowser, method: str, path: str) -> None:
+    client = await open_browser()
+    assert (await client.request(method, f"http://test{path}")).status_code == 404  # full URL: no /api/v1 added
+    assert (await client.get("http://test/health")).status_code == 200  # health checks stay at the root
+
+
 # --- login and the cookies -----------------------------------------------------------------------
 
 
@@ -72,7 +84,7 @@ async def test_login_sets_three_cookies_with_the_right_flags(browser: httpx.Asyn
 
     access, refresh, csrf = cookies["access_token"], cookies["refresh_token"], cookies["csrf_token"]
     assert all(flag in access for flag in ("HttpOnly", "Max-Age=900", "Path=/;", "SameSite=lax"))
-    assert all(flag in refresh for flag in ("HttpOnly", "Max-Age=2592000", "Path=/auth", "SameSite=strict"))
+    assert all(flag in refresh for flag in ("HttpOnly", "Max-Age=2592000", "Path=/api/v1/auth;", "SameSite=strict"))
     assert all(flag in csrf for flag in ("Max-Age=2592000", "Path=/;", "SameSite=lax"))
     assert "HttpOnly" not in csrf  # the web app must read it
     assert not any("Secure" in header for header in cookies.values())  # COOKIE_SECURE=false in dev
@@ -175,7 +187,7 @@ async def test_a_bad_access_cookie_does_not_block_public_routes(open_browser: Op
     client = await open_browser()
     headers = {"Cookie": "access_token=not-a-jwt"}
 
-    assert (await client.get("/health", headers=headers)).status_code == 200
+    assert (await client.get("http://test/health", headers=headers)).status_code == 200
     assert (await client.post("/auth/login", json={"login": "x" * 3, "password": "y"}, headers=headers)).status_code == 401
 
 

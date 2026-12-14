@@ -3,8 +3,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
+from claimwise.core.api import API_PREFIX
 from claimwise.core.config import get_settings
 from claimwise.db.database import Database
 from claimwise.modules.auth.auth_middleware import AuthMiddleware
@@ -34,9 +35,11 @@ def create_app() -> FastAPI:
     app.state.storage = LocalStorage(Path("data"))
     app.add_middleware(CsrfMiddleware, exempt_paths=CSRF_EXEMPT_PATHS)
     app.add_middleware(AuthMiddleware, tokens=get_token_service())
-    app.include_router(documents_router)
-    app.include_router(users_router)
-    app.include_router(auth_router)
+    api = APIRouter(prefix=API_PREFIX)
+    api.include_router(documents_router)
+    api.include_router(users_router)
+    api.include_router(auth_router)
+    app.include_router(api)
 
     @app.get("/health")
     def health() -> dict[str, str]:

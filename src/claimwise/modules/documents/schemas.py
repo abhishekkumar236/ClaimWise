@@ -8,7 +8,7 @@ from claimwise.modules.documents.models import DocumentStatus
 
 
 class UploadedFile(BaseModel):
-    document_id: UUID  # use it to follow processing: GET /documents/{document_id}
+    document_id: UUID  # use it to follow processing: GET /api/v1/documents/{document_id}
     status: DocumentStatus
     key: str  # where the file lives in storage; use it to read the file later
     file_name: str  # the name the user's file had, for display only

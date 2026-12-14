@@ -2,7 +2,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Cookie, HTTPException, Response, status
 
-from claimwise.modules.auth.cookies import REFRESH_COOKIE, REFRESH_COOKIE_PATH
+from claimwise.core.api import API_PREFIX
+from claimwise.modules.auth.cookies import REFRESH_COOKIE
 from claimwise.modules.auth.dependencies import (
     AuthCookiesDep,
     AuthServiceDep,
@@ -18,10 +19,10 @@ from claimwise.modules.users.repository import EmailTakenError, UsernameTakenErr
 from claimwise.modules.users.schemas import UserCreate, UserResponse
 from claimwise.modules.users.service import UserNotFoundError
 
-router = APIRouter(prefix=REFRESH_COOKIE_PATH, tags=["auth"])
+router = APIRouter(prefix="/auth", tags=["auth"])  # mounted under API_PREFIX; REFRESH_COOKIE_PATH must match
 
-# No session exists before these, so there is nothing for CSRF to abuse (see CsrfMiddleware).
-CSRF_EXEMPT_PATHS = frozenset({f"{router.prefix}/signup", f"{router.prefix}/login"})
+# Full paths, as the middleware sees them. No session exists before these, so there is nothing for CSRF to abuse.
+CSRF_EXEMPT_PATHS = frozenset({f"{API_PREFIX}{router.prefix}/signup", f"{API_PREFIX}{router.prefix}/login"})
 
 # Give it the default `= None` in the route, or a missing cookie is a 422 instead of reaching our own 401.
 RefreshCookie = Annotated[str | None, Cookie(alias=REFRESH_COOKIE)]

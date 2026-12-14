@@ -104,7 +104,8 @@ async def open_browser(app: FastAPI) -> AsyncIterator[OpenBrowser]:
     async with AsyncExitStack() as stack:
 
         async def open_one() -> httpx.AsyncClient:
-            client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+            # Like the web app's API base URL: "/auth/me" goes to /api/v1/auth/me. A full URL skips it ("http://test/health").
+            client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test/api/v1")
 
             async def add_csrf_header(request: httpx.Request) -> None:
                 token = client.cookies.get("csrf_token")
