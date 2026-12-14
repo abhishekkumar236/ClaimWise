@@ -14,7 +14,6 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "email-validator>=2.4.0",
     "fastapi[standard]>=0.165.2",
-    "mypy>=2.4.1",
     "openai>=3.66.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",

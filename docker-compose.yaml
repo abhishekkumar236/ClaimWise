@@ -1,0 +1,64 @@
+# The app: API copies behind an nginx gateway, ingestion workers, and a one-off migration run.
+# Postgres and Qdrant run separately (docker/docker-compose.infra.yml), so stopping the app never touches the data.
+#   start:  docker compose up -d --build
+#   scale:  docker compose up -d --scale api=3 --scale worker=4
+#   stop:   docker compose stop worker   |   docker compose down
+name: claimwise
+
+x-app: &app
+  build: .
+  image: claimwise:latest
+  env_file: .env
+  environment:
+    # Inside Docker, services are reached by name, not localhost. These override the .env values.
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    QDRANT_URL: http://qdrant:6333
+  networks:
+    - claimwise
+  restart: unless-stopped
+
+services:
+  migrate:
+    <<: *app
+    command: ["alembic", "upgrade", "head"] # runs before api and worker start; does nothing when already at head
+    restart: "no"
+
+  api:
+    <<: *app
+    volumes:
+      - uploads:/app/data # the API saves uploads here and the workers read them: every copy shares one volume
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: ["claimwise-worker"]
+    volumes:
+      - uploads:/app/data
+    init: true # a small init process as PID 1 cleans up the CPU pool's child processes
+    # On stop, the worker finishes the jobs in progress. Past this, Docker kills it; the job's lease runs out and
+    # another worker takes it again.
+    stop_grace_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  gateway:
+    image: nginx:stable-alpine
+    ports:
+      - "8080:80" # the API from the host: http://localhost:8080 (8000 is left for `uv run claimwise`)
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - api
+    networks:
+      - claimwise
+    restart: unless-stopped
+
+volumes:
+  uploads:
+
+networks:
+  claimwise:
+    external: true # created by docker/docker-compose.infra.yml

@@ -1,0 +1,13 @@
+# Keep secrets, local state and things the image doesn't need out of the build context.
+.env
+.env.*
+.git
+.venv
+data
+docs
+tests
+docker
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
