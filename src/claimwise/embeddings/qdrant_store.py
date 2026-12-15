@@ -119,5 +119,16 @@ class QdrantStore:
             wait=True,
         )
 
+    async def update_version(self, version_id: str, fields: dict[str, int | bool]) -> None:
+        """Sets these payload fields on every chunk of the version; its other fields stay as they are."""
+        await self.client.set_payload(
+            collection_name=self.collection,
+            payload=fields,
+            points=models.Filter(
+                must=[models.FieldCondition(key="version_id", match=models.MatchValue(value=version_id))]
+            ),
+            wait=True,
+        )
+
     async def close(self) -> None:
         await self.client.close()

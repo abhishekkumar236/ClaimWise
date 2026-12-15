@@ -1,6 +1,7 @@
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from helpers import (
     FakeEmbedder,
     add_document,
@@ -17,12 +18,13 @@ from qdrant_client import models
 from sqlalchemy import update
 
 from claimwise.embeddings.embedder import EmbeddingError
-from claimwise.embeddings.qdrant_store import QdrantStore
+from claimwise.embeddings.qdrant_store import QdrantStore, day_number
 from claimwise.modules.documents.models import DocumentStatus, DocumentVersion
-from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.documents.repository import Activation, DocumentRepository
 from claimwise.modules.users.models import User
 from claimwise.storage.local_storage import LocalStorage
 from claimwise.workers.cpu_pool import CpuPool
+from claimwise.workers.ingestion_worker import IngestionWorker
 
 
 async def points_of(store: QdrantStore, version_id: UUID) -> list[models.Record]:
@@ -42,6 +44,37 @@ async def make_claimable_now(repository: DocumentRepository, document_id: UUID) 
     """Skip a retry wait or a lease, as if the time had passed."""
     async with repository._sessions.begin() as session:
         await session.execute(update(DocumentVersion).where(DocumentVersion.id == document_id).values(run_after=datetime.now(UTC)))
+
+
+async def hold_back(repository: DocumentRepository, version_id: UUID) -> None:
+    """Not claimable for an hour, so other versions are processed first."""
+    async with repository._sessions.begin() as session:
+        await session.execute(
+            update(DocumentVersion)
+            .where(DocumentVersion.id == version_id)
+            .values(run_after=datetime.now(UTC) + timedelta(hours=1))
+        )
+
+
+async def state_of(
+    repository: DocumentRepository, store: QdrantStore, version_id: UUID
+) -> tuple[date | None, set[tuple[bool, int]]]:
+    """The version's end date in Postgres, and every different (live, effective_to) its chunks have in Qdrant.
+    A consistent version has exactly one pair: (None, {(True, 99991231)}) for a live open one."""
+    version = await repository.get(version_id)
+    assert version is not None
+    pairs = {((p.payload or {})["live"], (p.payload or {})["effective_to"]) for p in await points_of(store, version_id)}
+    return version.effective_to, pairs
+
+
+async def add_three_versions(repository: DocumentRepository, storage: LocalStorage, tag: str = "") -> list[UUID]:
+    """One shared document whose versions start 2026-01-01, 2026-04-01 and 2027-01-01."""
+    v1 = await add_document(repository, storage, "html", build_html(policy_lines(3, tag=f"{tag}v1-")))
+    return [
+        v1,
+        await add_next_version(repository, storage, v1, build_html(policy_lines(3, tag=f"{tag}v2-")), date(2026, 4, 1)),
+        await add_next_version(repository, storage, v1, build_html(policy_lines(3, tag=f"{tag}v3-")), date(2027, 1, 1)),
+    ]
 
 
 async def test_pdf_docx_and_html_end_up_in_qdrant(
@@ -187,19 +220,23 @@ async def test_each_chunk_carries_its_version_document_owner_and_dates_and_start
     shared_v2 = await add_next_version(repository, storage, shared_v1, build_html(["Master circular, 2026."]), date(2026, 4, 1))
     private = await add_document(repository, storage, "html", build_html(["Asha's policy."]), owner_id=asha.id)
 
-    worker = make_worker(repository, make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store))
-    versions = await run_until_done([worker], repository, [shared_v1, shared_v2, private])
+    pipeline = make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store)
+    for _ in range(3):  # the pipeline alone: chunks saved, no activation yet
+        job = await repository.claim_next(600, 3)
+        assert job is not None
+        await pipeline.run(job)
 
-    by_id = {version.id: version for version in versions}
+    first = await repository.get(shared_v1)
+    assert first is not None
     [one_v1], [one_v2], [mine] = [await points_of(vector_store, v) for v in (shared_v1, shared_v2, private)]
     assert one_v1.payload == {
-        "document_id": str(by_id[shared_v1].document_id),
+        "document_id": str(first.document_id),
         "version_id": str(shared_v1),
         "version_number": 1,
         "title": "policy.html",
         "file_type": "html",
         "shared": True,  # and no owner_id key at all
-        "live": False,  # hidden until activation (M3 step 3)
+        "live": False,  # hidden until activation
         "effective_from": 20260101,
         "effective_to": 99991231,  # no end yet (D29)
         "chunk_index": 0,
@@ -208,6 +245,124 @@ async def test_each_chunk_carries_its_version_document_owner_and_dates_and_start
     assert (one_v2.payload or {})["version_number"] == 2 and (one_v2.payload or {})["effective_from"] == 20260401
     assert one_v1.id != one_v2.id  # chunk 0 of each version: different points
     assert ((mine.payload or {})["owner_id"], (mine.payload or {})["shared"]) == (asha.id, False)
+
+
+async def test_versions_finishing_out_of_order_still_get_the_right_dates(
+    repository: DocumentRepository, storage: LocalStorage, cpu_pool: CpuPool, vector_store: QdrantStore
+) -> None:
+    v1, v2, v3 = await add_three_versions(repository, storage)
+    await hold_back(repository, v2)
+
+    def new_worker() -> IngestionWorker:
+        return make_worker(repository, make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store))
+
+    await run_until_done([new_worker()], repository, [v1, v3])  # v2 still waiting
+    assert await state_of(repository, vector_store, v1) == (date(2027, 1, 1), {(True, 20270101)})  # v3 ends it
+    assert await state_of(repository, vector_store, v3) == (None, {(True, 99991231)})
+
+    await make_claimable_now(repository, v2)
+    await run_until_done([new_worker()], repository, [v2])  # v2 slots in between
+    assert await state_of(repository, vector_store, v1) == (date(2026, 4, 1), {(True, 20260401)})
+    assert await state_of(repository, vector_store, v2) == (date(2027, 1, 1), {(True, 20270101)})
+    assert await state_of(repository, vector_store, v3) == (None, {(True, 99991231)})
+
+
+async def test_a_qdrant_failure_while_activating_changes_nothing_and_is_retried(
+    repository: DocumentRepository,
+    storage: LocalStorage,
+    cpu_pool: CpuPool,
+    vector_store: QdrantStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    v1, v2, v3 = await add_three_versions(repository, storage)
+    await hold_back(repository, v2)
+    await hold_back(repository, v3)  # never processed here
+    worker = make_worker(repository, make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store))
+    await run_until_done([worker], repository, [v1])
+
+    async def qdrant_down(*args: object, **kwargs: object) -> None:
+        raise ConnectionError("Qdrant unreachable")
+
+    monkeypatch.setattr(vector_store.client, "set_payload", qdrant_down)  # saving works, activating fails
+    worker = make_worker(repository, make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store))
+    await make_claimable_now(repository, v2)
+    job = await repository.claim_next(600, 3)
+    assert job is not None and job.version_id == v2
+    await worker.process(job)
+
+    waiting = await repository.get(v2)
+    assert waiting is not None
+    assert (waiting.status, waiting.error_code) == (DocumentStatus.QUEUED, "vector_store_failed")
+    assert await state_of(repository, vector_store, v1) == (None, {(True, 99991231)})  # untouched in both
+    assert await state_of(repository, vector_store, v2) == (None, {(False, 99991231)})  # saved, still hidden
+
+    monkeypatch.undo()  # Qdrant is back
+    await make_claimable_now(repository, v2)
+    job = await repository.claim_next(600, 3)
+    assert job is not None and job.version_id == v2
+    await worker.process(job)
+
+    assert await state_of(repository, vector_store, v1) == (date(2026, 4, 1), {(True, 20260401)})
+    assert await state_of(repository, vector_store, v2) == (None, {(True, 99991231)})
+
+
+async def test_a_crash_between_qdrant_and_postgres_heals_when_the_job_runs_again(
+    repository: DocumentRepository,
+    storage: LocalStorage,
+    cpu_pool: CpuPool,
+    vector_store: QdrantStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    v1, v2, v3 = await add_three_versions(repository, storage)
+    await hold_back(repository, v2)
+    await hold_back(repository, v3)  # never processed here
+    pipeline = make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store)
+    await run_until_done([make_worker(repository, pipeline)], repository, [v1])
+    publish = pipeline.publish
+
+    async def publish_then_crash(activation: Activation) -> None:
+        await publish(activation)  # Qdrant shows the new state ...
+        raise ConnectionError("database connection lost")  # ... and Postgres never records it
+
+    monkeypatch.setattr(pipeline, "publish", publish_then_crash)
+    worker = make_worker(repository, pipeline)
+    await make_claimable_now(repository, v2)
+    job = await repository.claim_next(600, 3)
+    assert job is not None and job.version_id == v2
+    await worker.process(job)
+
+    assert await state_of(repository, vector_store, v1) == (None, {(True, 20260401)})  # Qdrant ahead of Postgres
+    after_crash = await repository.get(v2)
+    assert after_crash is not None and after_crash.status == DocumentStatus.QUEUED  # will run again
+
+    monkeypatch.undo()
+    await make_claimable_now(repository, v2)
+    job = await repository.claim_next(600, 3)
+    assert job is not None and job.version_id == v2
+    await worker.process(job)
+
+    healed = await repository.get(v2)
+    assert healed is not None and (healed.status, healed.attempts) == (DocumentStatus.READY, 2)
+    assert await state_of(repository, vector_store, v1) == (date(2026, 4, 1), {(True, 20260401)})
+    assert await state_of(repository, vector_store, v2) == (None, {(True, 99991231)})
+
+
+async def test_versions_of_one_document_activating_at_the_same_time_take_turns(
+    repository: DocumentRepository, storage: LocalStorage, cpu_pool: CpuPool, vector_store: QdrantStore
+) -> None:
+    # Many versions of few documents, all queued at once: activations of one document overlap in time.
+    chains = [await add_three_versions(repository, storage, tag=f"d{n}") for n in range(5)]
+    workers = [
+        make_worker(repository, make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store), concurrency=4)
+        for _ in range(2)
+    ]
+
+    await run_until_done(workers, repository, [version for chain in chains for version in chain])
+
+    ends = [date(2026, 4, 1), date(2027, 1, 1), None]
+    for chain in chains:
+        for version_id, end in zip(chain, ends, strict=True):
+            assert await state_of(repository, vector_store, version_id) == (end, {(True, day_number(end))})
 
 
 async def test_job_of_a_crashed_worker_is_finished_by_another(

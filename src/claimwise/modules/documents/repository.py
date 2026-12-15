@@ -1,6 +1,7 @@
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import pairwise
 from typing import cast
 from uuid import UUID, uuid4
 
@@ -31,6 +32,19 @@ class ClaimedJob:
     owner_id: int | None  # None = shared
     effective_from: date
     effective_to: date | None  # None while it is the newest version
+
+
+@dataclass(frozen=True)
+class Activation:
+    """What Qdrant must show before Postgres records a version as ready (design 5.3)."""
+
+    version_id: UUID  # its chunks become live
+    effective_to: date | None  # its end date; None = open (no newer ready version)
+    other_ends: dict[UUID, date | None]  # other ready versions of the document whose end date changed
+
+
+# Brings Qdrant to the state in `Activation`. Raising stops the activation: Postgres rolls back.
+Publisher = Callable[[Activation], Awaitable[None]]
 
 
 class DuplicateFileError(Exception):
@@ -246,15 +260,53 @@ class DocumentRepository:
         async with self._sessions.begin() as session:
             return len((await session.execute(statement)).all())
 
-    async def mark_ready(self, job: ClaimedJob, chunk_count: int) -> bool:
-        return await self._finish(
-            job,
-            status=DocumentStatus.READY,
-            chunk_count=chunk_count,
-            claim_token=None,
-            error_code=None,
-            error_message=None,
-        )
+    async def activate(self, job: ClaimedJob, chunk_count: int, publish: Publisher) -> bool:
+        """Makes a processed version searchable (design 5.3, D30), holding locks on the document and its versions:
+        1. checks that this worker still owns the job (False, nothing changed, if not);
+        2. works out every end date from the ready versions plus this one;
+        3. publish() updates Qdrant; if it raises, everything here rolls back;
+        4. records this version as ready, and the new end dates, in Postgres.
+        Two versions of one document finishing at once take turns at the locks, so the second sees the first."""
+        async with self._sessions.begin() as session:
+            # Same order as add_version (document, then versions), so the two can never deadlock.
+            await session.execute(select(Document.id).where(Document.id == job.document_id).with_for_update())
+            # Locked too: claim_next skips locked rows, so no worker can take this version in the meantime.
+            versions = list(
+                await session.scalars(
+                    select(DocumentVersion).where(DocumentVersion.document_id == job.document_id).with_for_update()
+                )
+            )
+            this = next((version for version in versions if version.id == job.version_id), None)
+            if this is None or this.claim_token != job.claim_token:
+                return False  # the lease ended and another worker owns it, or the document was deleted
+            timeline = sorted(
+                (version for version in versions if version.status == DocumentStatus.READY or version is this),
+                key=lambda version: version.effective_from,  # unique: uploads require later dates (5.2)
+            )
+            # Each version ends where the next one starts; the last one stays open.
+            # [v1 2024-05-29, v2 2026-04-01] -> {v1: 2026-04-01, v2: None}
+            new_ends = {
+                version.id: following.effective_from for version, following in pairwise(timeline)
+            } | {timeline[-1].id: None}
+            await publish(
+                Activation(
+                    version_id=this.id,
+                    effective_to=new_ends[this.id],
+                    other_ends={
+                        version.id: new_ends[version.id]
+                        for version in timeline
+                        if version is not this and version.effective_to != new_ends[version.id]
+                    },
+                )
+            )
+            for version in timeline:
+                version.effective_to = new_ends[version.id]  # SQLAlchemy writes only the values that changed
+            this.status = DocumentStatus.READY
+            this.chunk_count = chunk_count
+            this.claim_token = None
+            this.error_code = None
+            this.error_message = None
+        return True  # the commit ran when the `with` block ended
 
     async def schedule_retry(self, job: ClaimedJob, delay_seconds: float, error_code: str, error_message: str) -> bool:
         return await self._finish(

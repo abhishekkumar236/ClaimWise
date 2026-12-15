@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from helpers import add_document, build_html
 
 from claimwise.modules.documents.models import DocumentStatus
-from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.documents.repository import Activation, DocumentRepository
 from claimwise.storage.local_storage import LocalStorage
 
 
@@ -49,8 +49,15 @@ async def test_a_job_whose_lease_ended_is_claimed_again(repository: DocumentRepo
 
     assert retaken is not None and retaken.version_id == document_id
     assert retaken.attempts == 2 and retaken.claim_token != crashed.claim_token
-    assert await repository.mark_ready(crashed, 5) is False  # the old worker no longer owns it
-    assert await repository.mark_ready(retaken, 5) is True
+    published: list[Activation] = []
+
+    async def publish(activation: Activation) -> None:
+        published.append(activation)
+
+    assert await repository.activate(crashed, 5, publish) is False  # the old worker no longer owns it
+    assert published == []  # ... so it never touched Qdrant
+    assert await repository.activate(retaken, 5, publish) is True
+    assert published == [Activation(version_id=document_id, effective_to=None, other_ends={})]
 
 
 async def test_last_attempt_that_never_finished_is_marked_failed(

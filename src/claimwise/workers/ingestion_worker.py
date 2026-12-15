@@ -75,20 +75,25 @@ class IngestionWorker:
         started = time.perf_counter()
         try:
             chunk_count = await self._pipeline.run(job)
+            # Makes the version searchable; publish() is the Qdrant part, run while the document is locked.
+            activated = await self._repository.activate(job, chunk_count, self._pipeline.publish)
         except JobError as error:
             await self._record_failure(job, error)
             return
         except Exception:
-            # A bug or something we did not expect: keep the traceback and treat it as retryable.
+            # A bug, or the database failing during activation: keep the traceback and treat it as retryable.
             logger.exception("version %s: unexpected error", job.version_id)
             await self._record_failure(job, JobError("internal_error", "Processing failed", retryable=True))
             return
-        if await self._repository.mark_ready(job, chunk_count):
+        if activated:
             logger.info(
                 "version %s: ready, %d chunks in %.1fs", job.version_id, chunk_count, time.perf_counter() - started
             )
         else:
-            logger.warning("version %s: finished after its lease ended; another worker owns it", job.version_id)
+            logger.warning(
+                "version %s: finished, but no longer this worker's job (lease ended, or document deleted)",
+                job.version_id,
+            )
 
     async def _record_failure(self, job: ClaimedJob, error: JobError) -> None:
         if error.retryable and job.attempts < self._max_attempts:

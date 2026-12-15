@@ -7,7 +7,7 @@ from uuid import uuid5
 from claimwise.embeddings.embedder import Embedder, EmbeddingError
 from claimwise.embeddings.qdrant_store import QdrantStore, VectorData, day_number
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
-from claimwise.modules.documents.repository import ClaimedJob
+from claimwise.modules.documents.repository import Activation, ClaimedJob
 from claimwise.storage.storage import Storage
 from claimwise.workers.cpu_pool import CpuPool
 
@@ -106,9 +106,9 @@ class IngestionPipeline:
             "title": job.title,
             "file_type": job.file_type,
             "shared": job.owner_id is None,
-            "live": False,  # hidden from searches until activation (M3 step 3) shows the whole version at once
+            "live": False,  # hidden from searches until activation (publish) shows the whole version at once
             "effective_from": day_number(job.effective_from),
-            "effective_to": day_number(job.effective_to),
+            "effective_to": day_number(job.effective_to),  # a placeholder: activation writes the real end (D30)
         }
         if job.owner_id is not None:
             common["owner_id"] = job.owner_id  # shared chunks have no owner_id at all
@@ -129,3 +129,18 @@ class IngestionPipeline:
             # Qdrant down, timeout, ... Upserts are idempotent, so trying the whole step again is safe.
             logger.warning("version %s: saving to Qdrant failed: %r", job.version_id, error)
             raise JobError("vector_store_failed", "Saving the chunks failed", retryable=True) from error
+
+    async def publish(self, activation: Activation) -> None:
+        """The Qdrant part of activation (design 5.3), called by the repository while it holds the document lock.
+        Safe to repeat: setting the same values again changes nothing."""
+        try:
+            # This version first, shown and given its end date in one call; then the older versions' new ends.
+            # In between, a date can have two versions in force, never none (D30).
+            await self._vector_store.update_version(
+                str(activation.version_id), {"live": True, "effective_to": day_number(activation.effective_to)}
+            )
+            for version_id, end in activation.other_ends.items():
+                await self._vector_store.update_version(str(version_id), {"effective_to": day_number(end)})
+        except Exception as error:
+            logger.warning("version %s: activating in Qdrant failed: %r", activation.version_id, error)
+            raise JobError("vector_store_failed", "Making the chunks searchable failed", retryable=True) from error
