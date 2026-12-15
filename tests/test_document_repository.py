@@ -19,7 +19,7 @@ async def test_claims_the_oldest_and_marks_it_processing(repository: DocumentRep
 
     job = await repository.claim_next(lease_seconds=600, max_attempts=3)
 
-    assert job is not None and job.document_id == first and job.attempts == 1
+    assert job is not None and job.version_id == first and job.attempts == 1
     document = await repository.get(first)
     assert document is not None
     assert document.status == DocumentStatus.PROCESSING
@@ -33,7 +33,7 @@ async def test_concurrent_claims_never_return_the_same_job(repository: DocumentR
 
         jobs = await asyncio.gather(*(repository.claim_next(600, 3) for _ in range(40)))
 
-        claimed = [job.document_id for job in jobs if job is not None]
+        claimed = [job.version_id for job in jobs if job is not None]
         assert len(claimed) == len(set(claimed)) == 20, f"round {round_number}"
         assert set(claimed) == ids
 
@@ -47,7 +47,7 @@ async def test_a_job_whose_lease_ended_is_claimed_again(repository: DocumentRepo
     await asyncio.sleep(1.2)
     retaken = await repository.claim_next(600, 3)
 
-    assert retaken is not None and retaken.document_id == document_id
+    assert retaken is not None and retaken.version_id == document_id
     assert retaken.attempts == 2 and retaken.claim_token != crashed.claim_token
     assert await repository.mark_ready(crashed, 5) is False  # the old worker no longer owns it
     assert await repository.mark_ready(retaken, 5) is True

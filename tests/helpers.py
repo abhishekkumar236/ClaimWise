@@ -122,17 +122,20 @@ def make_worker(
     )
 
 
-async def add_document(repository: DocumentRepository, storage: Storage, file_type: FileType, content: bytes) -> UUID:
+async def add_document(
+    repository: DocumentRepository, storage: Storage, file_type: FileType, content: bytes, owner_id: int | None = None
+) -> UUID:
     """What an upload does: save the file, then add a document with the file as version 1 (status queued).
-    Returns the version's id. Shared (no owner), so worker tests need no users; files in one test must differ (duplicate rule)."""
+    Returns the version's id. Shared (no owner) unless `owner_id` is given, so worker tests need no users;
+    files of one owner must differ (duplicate rule)."""
     version_id = uuid4()
     key = f"uploads/{version_id.hex}.{file_type}"
     await storage.save(content, key)
-    document = Document(id=uuid4(), owner_id=None, created_by=None, title=f"policy.{file_type}")
+    document = Document(id=uuid4(), owner_id=owner_id, created_by=owner_id, title=f"policy.{file_type}")
     version = DocumentVersion(
         id=version_id,
         document_id=document.id,
-        owner_id=None,
+        owner_id=owner_id,
         version_number=1,
         sha256=hashlib.sha256(content).hexdigest(),
         effective_from=date(2026, 1, 1),
@@ -143,6 +146,35 @@ async def add_document(repository: DocumentRepository, storage: Storage, file_ty
     )
     await repository.add(document, version)
     return version_id
+
+
+async def add_next_version(
+    repository: DocumentRepository, storage: Storage, version_id: UUID, content: bytes, effective_from: date
+) -> UUID:
+    """What POST /documents/{id}/versions does, for the document of `version_id` (an HTML file). Returns the new
+    version's id. Skips the upload service's rules: tests choose the dates."""
+    first = await repository.get(version_id)
+    assert first is not None
+    new_id = uuid4()
+    key = f"uploads/{new_id.hex}.html"
+    await storage.save(content, key)
+
+    def build(document: Document, versions: list[DocumentVersion]) -> DocumentVersion:
+        return DocumentVersion(
+            id=new_id,
+            document_id=document.id,
+            owner_id=document.owner_id,
+            version_number=len(versions) + 1,
+            sha256=hashlib.sha256(content).hexdigest(),
+            effective_from=effective_from,
+            storage_key=key,
+            file_name="policy.html",
+            file_type="html",
+            size_bytes=len(content),
+        )
+
+    await repository.add_version(first.document_id, 0, build)  # user 0: fine for shared documents (visible to all)
+    return new_id
 
 
 async def run_until_done(

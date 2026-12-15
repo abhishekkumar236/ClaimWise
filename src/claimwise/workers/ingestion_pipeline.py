@@ -5,7 +5,7 @@ from itertools import batched
 from uuid import uuid5
 
 from claimwise.embeddings.embedder import Embedder, EmbeddingError
-from claimwise.embeddings.qdrant_store import QdrantStore, VectorData
+from claimwise.embeddings.qdrant_store import QdrantStore, VectorData, day_number
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
 from claimwise.modules.documents.repository import ClaimedJob
 from claimwise.storage.storage import Storage
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class JobError(Exception):
-    """A step failed. `code` is stored on the document and shown to clients, so it never changes.
+    """A step failed. `code` is stored on the version and shown to clients, so it never changes.
     `message` is written by us (never raw exception text) because clients see it too."""
 
     def __init__(self, code: str, message: str, retryable: bool) -> None:
@@ -26,9 +26,9 @@ class JobError(Exception):
 
 
 class IngestionPipeline:
-    """One document, start to end: read file -> parse + chunk (CPU pool) -> embed -> save to Qdrant.
+    """One version (one uploaded file), start to end: read file -> parse + chunk (CPU pool) -> embed -> save to Qdrant.
 
-    Safe to run twice for the same document: chunk ids are fixed per document + chunk number,
+    Safe to run twice for the same version: chunk ids are fixed per version + chunk number,
     so a re-run overwrites the same points and deletes any extra ones left from before.
     """
 
@@ -72,7 +72,7 @@ class IngestionPipeline:
             raise JobError("worker_crashed", "A parsing process stopped unexpectedly", retryable=True) from error
         except Exception as error:
             # The parsers raise many types (PdfReadError, BadZipFile, ...): any of them means a broken file.
-            logger.warning("document %s: parsing failed: %r", job.document_id, error)
+            logger.warning("version %s: parsing failed: %r", job.version_id, error)
             raise JobError(
                 "parse_failed", f"The file could not be read as {job.file_type.upper()}", retryable=False
             ) from error
@@ -97,25 +97,35 @@ class IngestionPipeline:
             return await self._embedder.embed(batch)
 
     async def _save(self, job: ClaimedJob, chunks: list[str], vectors: list[list[float]]) -> None:
-        document_id = str(job.document_id)
+        version_id = str(job.version_id)
+        # The same for every chunk of this version. The search filters read these (design 11.2).
+        common: dict[str, str | int | bool] = {
+            "document_id": str(job.document_id),
+            "version_id": version_id,
+            "version_number": job.version_number,
+            "title": job.title,
+            "file_type": job.file_type,
+            "shared": job.owner_id is None,
+            "live": False,  # hidden from searches until activation (M3 step 3) shows the whole version at once
+            "effective_from": day_number(job.effective_from),
+            "effective_to": day_number(job.effective_to),
+        }
+        if job.owner_id is not None:
+            common["owner_id"] = job.owner_id  # shared chunks have no owner_id at all
         points = [
             VectorData(
-                id=str(uuid5(job.document_id, str(index))),
+                # From the version, so version 2's chunk 0 never overwrites version 1's chunk 0.
+                id=str(uuid5(job.version_id, str(index))),
                 vector=vector,
-                payload={
-                    "document_id": document_id,
-                    "chunk_index": index,
-                    "text": chunk,
-                    "file_name": job.file_name,
-                    "file_type": job.file_type,
-                },
+                text=chunk,
+                payload={**common, "chunk_index": index},
             )
             for index, (chunk, vector) in enumerate(zip(chunks, vectors, strict=True))
         ]
         try:
             await self._vector_store.save_embeddings(points)
-            await self._vector_store.delete_chunks_from(document_id, first_index=len(points))
+            await self._vector_store.delete_chunks_from(version_id, first_index=len(points))
         except Exception as error:
             # Qdrant down, timeout, ... Upserts are idempotent, so trying the whole step again is safe.
-            logger.warning("document %s: saving to Qdrant failed: %r", job.document_id, error)
+            logger.warning("version %s: saving to Qdrant failed: %r", job.version_id, error)
             raise JobError("vector_store_failed", "Saving the chunks failed", retryable=True) from error

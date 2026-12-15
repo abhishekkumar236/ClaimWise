@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 class IngestionWorker:
-    """Takes queued documents from Postgres and runs the pipeline on them, `concurrency` at a time.
+    """Takes queued versions from Postgres and runs the pipeline on them, `concurrency` at a time.
 
     1. Each slot claims one job (Postgres decides who gets it, so many workers can run at once).
     2. The job runs; the result is written only if this worker still owns the job.
@@ -59,7 +59,7 @@ class IngestionWorker:
             except Exception:
                 # Writing the result failed (database down). Keep the slot alive: when the lease
                 # ends, the job is claimed again and re-run, which is safe.
-                logger.exception("document %s: could not record the result", job.document_id)
+                logger.exception("version %s: could not record the result", job.version_id)
                 await self._sleep(self._poll_seconds)
 
     async def _next_job(self) -> ClaimedJob | None:
@@ -71,7 +71,7 @@ class IngestionWorker:
             return None
 
     async def process(self, job: ClaimedJob) -> None:
-        logger.info("document %s: attempt %d started", job.document_id, job.attempts)
+        logger.info("version %s: attempt %d started", job.version_id, job.attempts)
         started = time.perf_counter()
         try:
             chunk_count = await self._pipeline.run(job)
@@ -80,24 +80,24 @@ class IngestionWorker:
             return
         except Exception:
             # A bug or something we did not expect: keep the traceback and treat it as retryable.
-            logger.exception("document %s: unexpected error", job.document_id)
+            logger.exception("version %s: unexpected error", job.version_id)
             await self._record_failure(job, JobError("internal_error", "Processing failed", retryable=True))
             return
         if await self._repository.mark_ready(job, chunk_count):
             logger.info(
-                "document %s: ready, %d chunks in %.1fs", job.document_id, chunk_count, time.perf_counter() - started
+                "version %s: ready, %d chunks in %.1fs", job.version_id, chunk_count, time.perf_counter() - started
             )
         else:
-            logger.warning("document %s: finished after its lease ended; another worker owns it", job.document_id)
+            logger.warning("version %s: finished after its lease ended; another worker owns it", job.version_id)
 
     async def _record_failure(self, job: ClaimedJob, error: JobError) -> None:
         if error.retryable and job.attempts < self._max_attempts:
             delay = self._retry_delay(job.attempts)
             await self._repository.schedule_retry(job, delay, error.code, error.message)
-            logger.warning("document %s: %s, retry in %.0fs", job.document_id, error.code, delay)
+            logger.warning("version %s: %s, retry in %.0fs", job.version_id, error.code, delay)
         else:
             await self._repository.mark_failed(job, error.code, error.message)
-            logger.error("document %s: failed: %s", job.document_id, error.code)
+            logger.error("version %s: failed: %s", job.version_id, error.code)
 
     def _retry_delay(self, attempts: int) -> float:
         """30s, 60s, 120s, ... up to 15 min, times a random 0.5-1.0 so failed jobs don't all return at once."""

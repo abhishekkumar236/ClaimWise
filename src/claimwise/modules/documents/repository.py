@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import cast
 from uuid import UUID, uuid4
 
@@ -16,14 +16,21 @@ from claimwise.modules.documents.models import Document, DocumentStatus, Documen
 
 @dataclass(frozen=True)
 class ClaimedJob:
-    """A document a worker has taken. `claim_token` proves the worker still owns it when it finishes."""
+    """A version a worker has taken, with what its chunks must carry in Qdrant.
+    `claim_token` proves the worker still owns it when it finishes."""
 
+    version_id: UUID
     document_id: UUID
     claim_token: UUID
     storage_key: str
     file_name: str
     file_type: FileType
     attempts: int  # including this one: 1 on the first try
+    version_number: int
+    title: str  # the document's
+    owner_id: int | None  # None = shared
+    effective_from: date
+    effective_to: date | None  # None while it is the newest version
 
 
 class DuplicateFileError(Exception):
@@ -176,7 +183,9 @@ class DocumentRepository:
         )
         claim = (
             update(DocumentVersion)
-            .where(DocumentVersion.id == candidate)
+            # Naming a second table in WHERE makes this "UPDATE document_versions ... FROM documents": the document's
+            # row joins in, so RETURNING can hand back its title in the same single statement.
+            .where(DocumentVersion.id == candidate, DocumentVersion.document_id == Document.id)
             .values(
                 status=DocumentStatus.PROCESSING,
                 attempts=DocumentVersion.attempts + 1,
@@ -185,11 +194,17 @@ class DocumentRepository:
             )
             .returning(
                 DocumentVersion.id,
+                DocumentVersion.document_id,
                 DocumentVersion.claim_token,
                 DocumentVersion.storage_key,
                 DocumentVersion.file_name,
                 DocumentVersion.file_type,
                 DocumentVersion.attempts,
+                DocumentVersion.version_number,
+                Document.title,
+                DocumentVersion.owner_id,
+                DocumentVersion.effective_from,
+                DocumentVersion.effective_to,
             )
         )
         async with self._sessions.begin() as session:
@@ -197,12 +212,18 @@ class DocumentRepository:
         if row is None:
             return None
         return ClaimedJob(
-            document_id=row.id,
+            version_id=row.id,
+            document_id=row.document_id,
             claim_token=row.claim_token,
             storage_key=row.storage_key,
             file_name=row.file_name,
             file_type=cast(FileType, row.file_type),  # the table's CHECK allows only these values
             attempts=row.attempts,
+            version_number=row.version_number,
+            title=row.title,
+            owner_id=row.owner_id,
+            effective_from=row.effective_from,
+            effective_to=row.effective_to,
         )
 
     async def fail_expired(self, max_attempts: int) -> int:
@@ -258,7 +279,7 @@ class DocumentRepository:
         """False when the worker lost the job (its lease ended and another worker claimed it)."""
         statement = (
             update(DocumentVersion)
-            .where(DocumentVersion.id == job.document_id, DocumentVersion.claim_token == job.claim_token)
+            .where(DocumentVersion.id == job.version_id, DocumentVersion.claim_token == job.claim_token)
             .values(**values)
             .returning(DocumentVersion.id)
         )
