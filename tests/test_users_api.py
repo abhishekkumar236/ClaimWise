@@ -97,6 +97,11 @@ async def test_list_is_paginated_in_id_order(admin: httpx.AsyncClient, open_brow
     assert (await admin.get("/users", params={"offset": -1})).status_code == 422
 
 
+async def test_an_offset_beyond_postgres_bigint_is_422_not_500(admin: httpx.AsyncClient) -> None:
+    assert (await admin.get("/users", params={"offset": 2**63 - 1})).status_code == 200  # the largest it takes
+    assert (await admin.get("/users", params={"offset": 2**63})).status_code == 422
+
+
 # --- roles change at the next refresh -------------------------------------------------------------
 
 

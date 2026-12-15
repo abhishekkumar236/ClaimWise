@@ -127,8 +127,9 @@ Every path starts with `/api/v1`.
 | `GET /auth/me` | logged in |
 | `GET /users`, `GET /users/{id}` | admins |
 | `PATCH /users/{id}`, `DELETE /users/{id}` | the account itself |
-| `POST /documents` (multipart field `file`, at most 20 MB) | logged in |
-| `GET /documents/{id}` (processing status) | logged in |
+| `POST /documents` (multipart field `file`, at most 20 MB): a new private document, the file as version 1 | logged in |
+| `GET /documents?offset=&limit=` (max 50): shared documents and your own, newest first | logged in |
+| `GET /documents/{id}`: the document with its versions and their processing status | shared, or your own (else 404) |
 
 **Login uses cookies.** Login sets three cookies: `access_token` (15 minutes), `refresh_token` (30 days) and
 `csrf_token`.

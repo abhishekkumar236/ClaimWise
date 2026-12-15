@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import time
+from datetime import date
 from io import BytesIO
 from uuid import UUID, uuid4
 
@@ -13,7 +14,7 @@ from claimwise.embeddings.qdrant_store import QdrantStore
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
 from claimwise.ingestion.parser import FileType
 from claimwise.ingestion.text_chunker import TextChunker
-from claimwise.modules.documents.models import Document, DocumentStatus
+from claimwise.modules.documents.models import Document, DocumentStatus, DocumentVersion
 from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.storage.storage import Storage
 from claimwise.workers.cpu_pool import CpuPool
@@ -122,21 +123,31 @@ def make_worker(
 
 
 async def add_document(repository: DocumentRepository, storage: Storage, file_type: FileType, content: bytes) -> UUID:
-    """What an upload does: save the file, then add its row (status queued)."""
-    document_id = uuid4()
-    key = f"uploads/{document_id.hex}.{file_type}"
+    """What an upload does: save the file, then add a document with the file as version 1 (status queued).
+    Returns the version's id. Shared (no owner), so worker tests need no users; files in one test must differ (duplicate rule)."""
+    version_id = uuid4()
+    key = f"uploads/{version_id.hex}.{file_type}"
     await storage.save(content, key)
-    await repository.add(
-        Document(
-            id=document_id, storage_key=key, file_name=f"policy.{file_type}", file_type=file_type, size_bytes=len(content)
-        )
+    document = Document(id=uuid4(), owner_id=None, created_by=None, title=f"policy.{file_type}")
+    version = DocumentVersion(
+        id=version_id,
+        document_id=document.id,
+        owner_id=None,
+        version_number=1,
+        sha256=hashlib.sha256(content).hexdigest(),
+        effective_from=date(2026, 1, 1),
+        storage_key=key,
+        file_name=f"policy.{file_type}",
+        file_type=file_type,
+        size_bytes=len(content),
     )
-    return document_id
+    await repository.add(document, version)
+    return version_id
 
 
 async def run_until_done(
     workers: list[IngestionWorker], repository: DocumentRepository, ids: list[UUID], timeout: float = 60
-) -> list[Document]:
+) -> list[DocumentVersion]:
     """Runs the workers until every document is ready or failed, then stops them."""
     tasks = [asyncio.create_task(worker.run()) for worker in workers]
     deadline = time.monotonic() + timeout

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from claimwise.core.config import get_settings
 from claimwise.db.base import Base
 from claimwise.modules.auth.models import RefreshToken  # noqa: F401  (registers the table)
-from claimwise.modules.documents.models import Document  # noqa: F401  (registers the table)
+from claimwise.modules.documents.models import DocumentVersion  # noqa: F401  (registers the table)
 from claimwise.modules.users.models import User  # noqa: F401  (registers the table)
 
 # this is the Alembic Config object, which provides

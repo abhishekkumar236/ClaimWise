@@ -22,7 +22,7 @@ from claimwise.db.dependencies import get_sessions
 from claimwise.embeddings.qdrant_store import QdrantStore
 from claimwise.main import create_app
 from claimwise.modules.auth.models import RefreshToken  # noqa: F401  (registers the table)
-from claimwise.modules.documents.models import Document  # noqa: F401  (registers the table)
+from claimwise.modules.documents.models import DocumentVersion  # noqa: F401  (registers the table)
 from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.modules.users.models import User  # noqa: F401  (registers the table)
 from claimwise.storage.local_storage import LocalStorage
@@ -56,7 +56,7 @@ def database_url() -> str:
 async def database(database_url: str) -> AsyncIterator[Database]:
     database = Database(database_url)
     async with database.sessions.begin() as session:
-        await session.execute(text("TRUNCATE documents, refresh_tokens, users RESTART IDENTITY"))
+        await session.execute(text("TRUNCATE document_versions, documents, refresh_tokens, users RESTART IDENTITY"))
     yield database
     await database.close()
 

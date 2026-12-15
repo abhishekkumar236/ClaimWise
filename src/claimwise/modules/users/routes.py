@@ -2,6 +2,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 
+from claimwise.core.pagination import Offset
 from claimwise.modules.auth.dependencies import AdminDep, LoggedInDep
 from claimwise.modules.users.dependencies import UserServiceDep
 from claimwise.modules.users.repository import EmailTakenError, UsernameTakenError
@@ -33,7 +34,7 @@ OwnUserId = Annotated[int, Depends(get_own_user_id)]
 async def list_users(  # admins only; users see themselves at /auth/me
     admin: AdminDep,
     service: UserServiceDep,
-    offset: Annotated[int, Query(ge=0)] = 0,
+    offset: Offset = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[UserResponse]:
     return [UserResponse.model_validate(user) for user in await service.list_users(offset, limit)]

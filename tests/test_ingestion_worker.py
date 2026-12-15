@@ -17,7 +17,7 @@ from sqlalchemy import update
 
 from claimwise.embeddings.embedder import EmbeddingError
 from claimwise.embeddings.qdrant_store import QdrantStore
-from claimwise.modules.documents.models import Document, DocumentStatus
+from claimwise.modules.documents.models import DocumentStatus, DocumentVersion
 from claimwise.modules.documents.repository import DocumentRepository
 from claimwise.storage.local_storage import LocalStorage
 from claimwise.workers.cpu_pool import CpuPool
@@ -38,7 +38,7 @@ async def points_of(store: QdrantStore, document_id: UUID) -> list[models.Record
 async def make_claimable_now(repository: DocumentRepository, document_id: UUID) -> None:
     """Skip a retry wait or a lease, as if the time had passed."""
     async with repository._sessions.begin() as session:
-        await session.execute(update(Document).where(Document.id == document_id).values(run_after=datetime.now(UTC)))
+        await session.execute(update(DocumentVersion).where(DocumentVersion.id == document_id).values(run_after=datetime.now(UTC)))
 
 
 async def test_pdf_docx_and_html_end_up_in_qdrant(
@@ -151,8 +151,8 @@ async def test_running_a_document_again_leaves_no_duplicates_or_leftovers(
         worker = make_worker(repository, make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store, chunk_size))
         async with repository._sessions.begin() as session:
             await session.execute(
-                update(Document)
-                .where(Document.id == document_id)
+                update(DocumentVersion)
+                .where(DocumentVersion.id == document_id)
                 .values(status=DocumentStatus.QUEUED, attempts=0, run_after=datetime.now(UTC))
             )
         [document] = await run_until_done([worker], repository, [document_id])

@@ -2,6 +2,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from claimwise.db.database import SessionFactory
+from claimwise.db.errors import violated_constraint
 from claimwise.modules.users.models import User
 
 
@@ -80,9 +81,8 @@ class UserRepository:
             return (await session.execute(delete(User).where(User.id == user_id).returning(User.id))).one_or_none() is not None
 
     def _taken_error(self, error: IntegrityError) -> UsernameTakenError | EmailTakenError | None:
-        """Which unique constraint refused the write -> the matching error, or None for any other violation.
-        asyncpg's own error (error.orig.__cause__) carries the constraint name, e.g. "uq_users_email"."""
-        constraint = getattr(error.orig.__cause__, "constraint_name", None) if error.orig else None
+        """Which unique constraint refused the write -> the matching error, or None for any other violation."""
+        constraint = violated_constraint(error)
         if constraint == self._USERNAME_UNIQUE:
             return UsernameTakenError()
         if constraint == self._EMAIL_UNIQUE:
