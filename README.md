@@ -127,7 +127,8 @@ Every path starts with `/api/v1`.
 | `GET /auth/me` | logged in |
 | `GET /users`, `GET /users/{id}` | admins |
 | `PATCH /users/{id}`, `DELETE /users/{id}` | the account itself |
-| `POST /documents` (multipart field `file`, at most 20 MB): a new private document, the file as version 1 | logged in |
+| `POST /documents` (multipart: `file` at most 20 MB, `title?`, `effective_from?`, `shared?`): a new document, the file as version 1 | logged in; `shared=true` admins only |
+| `POST /documents/{id}/versions` (multipart: `file`, `effective_from?`): the next version; it must start after the newest | your own document, or admins for shared ones |
 | `GET /documents?offset=&limit=` (max 50): shared documents and your own, newest first | logged in |
 | `GET /documents/{id}`: the document with its versions and their processing status | shared, or your own (else 404) |
 

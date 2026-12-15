@@ -1,4 +1,9 @@
-"""Rules the documents tables enforce by themselves, whatever code writes to them (D25, D26, duplicate files)."""
+"""Rules the documents tables enforce by themselves, whatever code writes to them (D25, D26, duplicate files,
+version numbers)."""
+
+import hashlib
+from datetime import date
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -9,10 +14,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from claimwise.db.database import Database
+from claimwise.db.errors import violated_constraint
 from claimwise.modules.documents.models import Document, DocumentVersion
 from claimwise.modules.documents.repository import (
     DocumentRepository,
     DuplicateFileError,
+    VersionBuilder,
 )
 from claimwise.storage.dependencies import get_storage
 from claimwise.storage.local_storage import LocalStorage
@@ -29,7 +36,7 @@ async def sign_up(open_browser: OpenBrowser, username: str) -> tuple[int, httpx.
 
 
 async def add_documents(database: Database, *documents: Document) -> None:
-    """Straight into the table: the upload service (which checks who may share) comes later in M2."""
+    """Straight into the table, past the upload service and its rules: these tests are about the table's own rules."""
     async with database.sessions.begin() as session:
         session.add_all(documents)
 
@@ -81,3 +88,34 @@ async def test_the_shared_library_cannot_hold_the_same_file_twice(
 async def test_a_document_cannot_point_at_a_user_that_does_not_exist(database: Database) -> None:
     with pytest.raises(IntegrityError):
         await add_documents(database, Document(owner_id=999, created_by=None, title="nobody's"))
+
+
+async def test_a_document_cannot_have_two_versions_with_the_same_number(
+    database: Database, repository: DocumentRepository
+) -> None:
+    """The backstop behind add_version's row lock: even code that numbers wrongly can't save version 1 twice."""
+    document = Document(id=uuid4(), owner_id=None, created_by=None, title="master circular")
+    await add_documents(database, document)
+
+    def always_version_1(text: str) -> VersionBuilder:
+        def build(locked: Document, versions: list[DocumentVersion]) -> DocumentVersion:
+            content = text.encode()
+            return DocumentVersion(
+                id=uuid4(),
+                document_id=locked.id,
+                owner_id=locked.owner_id,
+                version_number=1,  # wrong on purpose for the second call
+                sha256=hashlib.sha256(content).hexdigest(),
+                effective_from=date(2026, 1, 1),
+                storage_key=f"uploads/{uuid4().hex}.html",
+                file_name="circular.html",
+                file_type="html",
+                size_bytes=len(content),
+            )
+
+        return build
+
+    await repository.add_version(document.id, 1, always_version_1("first file"))
+    with pytest.raises(IntegrityError) as refused:  # a plain IntegrityError: only the duplicate-file rule is translated
+        await repository.add_version(document.id, 1, always_version_1("second file"))
+    assert violated_constraint(refused.value) == "uq_document_versions_document_id_version_number"

@@ -11,12 +11,12 @@ import pytest
 from conftest import OpenBrowser
 from fastapi import FastAPI
 from helpers import add_document, build_html, build_pdf, policy_lines
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from claimwise.core.password_hasher import PasswordHasher
 from claimwise.db.database import Database
-from claimwise.modules.documents.models import Document, DocumentVersion
-from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.documents.models import Document, DocumentStatus, DocumentVersion
+from claimwise.modules.documents.repository import DocumentRepository, VersionBuilder
 from claimwise.modules.documents.service import UploadService
 from claimwise.modules.users.admin_cli import AdminCli
 from claimwise.modules.users.repository import UserRepository
@@ -39,6 +39,11 @@ async def browser(app: FastAPI, open_browser: OpenBrowser, storage: LocalStorage
 
 def pdf_upload(name: str = "policy.pdf") -> dict[str, tuple[str, bytes, str]]:
     return {"file": (name, build_pdf(policy_lines(2)), "application/pdf")}
+
+
+def html_file(text: str) -> dict[str, tuple[str, bytes, str]]:
+    """`<text>.html` containing `text`: a different text gives a different file (and SHA-256)."""
+    return {"file": (f"{text}.html", build_html([text]), "text/html")}
 
 
 def stored_files(folder: Path) -> list[Path]:
@@ -87,25 +92,30 @@ async def test_without_a_valid_login_upload_and_status_are_401_and_nothing_is_st
     # A login cookie, even a bad one, turns on the CSRF check, so send a matching pair to reach the login check.
     headers = {} if cookie is None else {"Cookie": f"access_token={cookie}; csrf_token=t", "X-CSRF-Token": "t"}
 
-    upload = await stranger.post("/documents", files=pdf_upload("other.pdf"), headers=headers)
+    upload = await stranger.post("/documents", files=html_file("other"), headers=headers)
+    version = await stranger.post(f"/documents/{document_id}/versions", files=html_file("v2"), headers=headers)
     status = await stranger.get(f"/documents/{document_id}", headers=headers)
     listing = await stranger.get("/documents", headers=headers)
 
-    assert (upload.status_code, status.status_code, listing.status_code) == (401, 401, 401)
-    assert {response.json()["detail"]["code"] for response in (upload, status, listing)} == {code}
+    responses = (upload, version, status, listing)
+    assert [response.status_code for response in responses] == [401, 401, 401, 401]
+    assert {response.json()["detail"]["code"] for response in responses} == {code}
     assert len(stored_files(tmp_path)) == 1  # only Asha's file
 
 
 async def test_an_upload_without_the_csrf_header_is_403_and_stores_nothing(
     browser: httpx.AsyncClient, tmp_path: Path
 ) -> None:
+    document_id = (await upload(browser, "v1", effective_from="2024-01-01"))["id"]
     browser.event_hooks["request"].clear()  # what a forged upload from another website looks like
 
-    response = await browser.post("/documents", files=pdf_upload())
+    responses = [
+        await browser.post("/documents", files=pdf_upload()),
+        await browser.post(f"/documents/{document_id}/versions", files=html_file("v2")),
+    ]
 
-    assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "csrf_failed"
-    assert stored_files(tmp_path) == []
+    assert [(r.status_code, r.json()["detail"]["code"]) for r in responses] == [(403, "csrf_failed")] * 2
+    assert len(stored_files(tmp_path)) == 1  # only version 1
 
 
 # --- documents, version 1 and the duplicate rule (M2 step 3) ------------------------------------------------------
@@ -142,7 +152,11 @@ async def test_the_same_file_twice_is_409_and_the_second_copy_is_not_kept(
     again = await browser.post("/documents", files={"file": ("renamed.pdf", pdf, "application/pdf")})
 
     assert (first.status_code, again.status_code) == (201, 409)
-    assert again.json()["detail"]["code"] == "duplicate_file"
+    assert again.json()["detail"] == {
+        "code": "duplicate_file",
+        "message": "This file is already uploaded",
+        "document_id": first.json()["id"],  # where the file already is
+    }
     assert len(stored_files(tmp_path)) == 1
 
 
@@ -184,23 +198,32 @@ async def sign_up(open_browser: OpenBrowser, username: str) -> httpx.AsyncClient
     return browser
 
 
-async def upload(browser: httpx.AsyncClient, name: str) -> dict[str, Any]:
-    """Uploads a small HTML file named `<name>.html` (its text is the name, so every name gives a different file)."""
-    response = await browser.post("/documents", files={"file": (f"{name}.html", build_html([name]), "text/html")})
+async def make_admin(open_browser: OpenBrowser, database: Database, username: str) -> httpx.AsyncClient:
+    """A new user promoted with the admin command; the refresh gives them an access token that says "admin"."""
+    admin = await sign_up(open_browser, username)
+    cli = AdminCli(UserService(UserRepository(database.sessions), PasswordHasher()), access_token_minutes=15)
+    assert await cli.run(["promote", username]) == 0
+    assert (await admin.post("/auth/refresh")).status_code == 204
+    return admin
+
+
+async def upload(browser: httpx.AsyncClient, name: str, **fields: str) -> dict[str, Any]:
+    """Uploads `<name>.html` (see html_file) with optional form fields (title, effective_from, shared)."""
+    response = await browser.post("/documents", files=html_file(name), data=fields)
     assert response.status_code == 201, response.text
     document: dict[str, Any] = response.json()
     return document
 
 
 async def add_shared_document(repository: DocumentRepository, storage: LocalStorage) -> str:
-    """Straight into the tables: uploading shared documents (admins) comes in a later step of M2. Returns its id."""
+    """Straight into the tables, without an admin. Returns its id."""
     version = await repository.get(await add_document(repository, storage, "html", build_html(["Master circular"])))
     assert version is not None
     return str(version.document_id)
 
 
 async def add_version(database: Database, document: dict[str, Any], owner_id: int, number: int) -> None:
-    """Straight into the table: uploading a new version comes in a later step of M2."""
+    """Straight into the table, skipping the upload's date rule."""
     content = f"version {number}".encode()
     async with database.sessions.begin() as session:
         session.add(
@@ -239,10 +262,7 @@ async def test_an_admin_cannot_read_a_users_private_document_either(
     browser: httpx.AsyncClient, open_browser: OpenBrowser, database: Database
 ) -> None:
     ashas = await upload(browser, "asha-policy")
-    admin = await sign_up(open_browser, "root")
-    cli = AdminCli(UserService(UserRepository(database.sessions), PasswordHasher()), access_token_minutes=15)
-    assert await cli.run(["promote", "root"]) == 0
-    assert (await admin.post("/auth/refresh")).status_code == 204  # the new access token says "admin"
+    admin = await make_admin(open_browser, database, "root")
 
     assert (await admin.get(f"/documents/{ashas['id']}")).status_code == 404
     assert (await admin.get("/documents")).json() == []
@@ -293,6 +313,227 @@ async def test_the_list_pages_with_offset_and_limit_and_refuses_bad_values(brows
         assert (await browser.get(f"/documents?{bad}")).status_code == 422, bad
 
 
+# --- upload options: title, effective_from, shared (M2 step B) -------------------------------------------------------
+
+
+async def test_an_upload_takes_a_trimmed_title_and_an_effective_from(browser: httpx.AsyncClient) -> None:
+    document = await upload(browser, "circular", title="  Master Circular  ", effective_from="2024-05-29")
+
+    assert (document["title"], document["versions"][0]["effective_from"]) == ("Master Circular", "2024-05-29")
+
+
+async def test_empty_title_and_effective_from_fields_mean_the_defaults(browser: httpx.AsyncClient) -> None:
+    before = india_today()
+
+    document = await upload(browser, "circular", title="", effective_from="")  # what an empty HTML form sends
+
+    assert document["title"] == "circular.html"
+    assert date.fromisoformat(document["versions"][0]["effective_from"]) in {before, india_today()}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"title": "   "}, {"title": "x" * 201}, {"effective_from": "2026-02-30"}, {"effective_from": "soon"}, {"shared": "maybe"}],
+)
+async def test_a_bad_title_date_or_shared_flag_is_422_and_stores_nothing(
+    browser: httpx.AsyncClient, tmp_path: Path, fields: dict[str, str]
+) -> None:
+    response = await browser.post("/documents", files=html_file("circular"), data=fields)
+
+    assert response.status_code == 422, response.text
+    assert stored_files(tmp_path) == []
+
+
+async def test_a_title_of_200_characters_is_accepted(browser: httpx.AsyncClient) -> None:
+    assert (await upload(browser, "circular", title="x" * 200))["title"] == "x" * 200
+
+
+async def test_only_an_admin_can_upload_a_shared_document_and_every_user_sees_it(
+    browser: httpx.AsyncClient, open_browser: OpenBrowser, database: Database, tmp_path: Path
+) -> None:
+    refused = await browser.post("/documents", files=html_file("circular"), data={"shared": "true"})
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "admin_required")
+    assert stored_files(tmp_path) == []
+
+    admin = await make_admin(open_browser, database, "root")
+    shared = await upload(admin, "circular", shared="true")
+
+    assert shared["shared"] is True
+    for user in (browser, admin):
+        assert [document["id"] for document in (await user.get("/documents")).json()] == [shared["id"]]
+    async with database.sessions() as session:
+        document = await session.get_one(Document, UUID(shared["id"]))
+    admin_id = (await admin.get("/auth/me")).json()["id"]
+    assert (document.owner_id, document.created_by) == (None, admin_id)  # no owner = shared; the uploader is kept
+
+
+async def test_the_shared_library_and_each_user_count_as_separate_owners_for_duplicates(
+    browser: httpx.AsyncClient, open_browser: OpenBrowser, database: Database
+) -> None:
+    admin = await make_admin(open_browser, database, "root")
+    file = html_file("circular")
+
+    shared = await admin.post("/documents", files=file, data={"shared": "true"})
+    shared_again = await admin.post("/documents", files=file, data={"shared": "true"})
+    admins_own = await admin.post("/documents", files=file)
+    ashas_own = await browser.post("/documents", files=file)  # never told the shared library has it
+
+    assert [r.status_code for r in (shared, shared_again, admins_own, ashas_own)] == [201, 409, 201, 201]
+    assert shared_again.json()["detail"]["document_id"] == shared.json()["id"]
+
+
+# --- new versions (M2 step C) ----------------------------------------------------------------------------------------
+
+
+async def post_version(
+    browser: httpx.AsyncClient, document_id: str, text: str, effective_from: str | None = None
+) -> httpx.Response:
+    data = {} if effective_from is None else {"effective_from": effective_from}
+    return await browser.post(f"/documents/{document_id}/versions", files=html_file(text), data=data)
+
+
+async def versions_of(browser: httpx.AsyncClient, document_id: str) -> list[dict[str, Any]]:
+    versions: list[dict[str, Any]] = (await browser.get(f"/documents/{document_id}")).json()["versions"]
+    return versions
+
+
+async def test_a_new_version_gets_the_next_number_and_shows_on_the_document(
+    browser: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    document = await upload(browser, "v1", effective_from="2024-01-01")
+
+    response = await post_version(browser, document["id"], "v2", "2025-01-01")
+
+    assert response.status_code == 201, response.text
+    version = response.json()
+    assert (version["version_number"], version["status"], version["file_name"]) == (2, "queued", "v2.html")
+    assert (version["effective_from"], version["effective_to"]) == ("2025-01-01", None)  # effective_to: M3
+    assert [v["id"] for v in await versions_of(browser, document["id"])] == [document["versions"][0]["id"], version["id"]]
+    assert (await browser.get("/documents")).json()[0]["latest_version"] == version
+    assert len(stored_files(tmp_path)) == 2
+
+
+@pytest.mark.parametrize("effective_from", ["2025-01-01", "2024-12-31"])  # the same day as the newest, and earlier
+async def test_a_version_must_start_after_the_newest_one(
+    browser: httpx.AsyncClient, tmp_path: Path, effective_from: str
+) -> None:
+    document = await upload(browser, "v1", effective_from="2025-01-01")
+
+    response = await post_version(browser, document["id"], "v2", effective_from)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == {
+        "code": "invalid_effective_date",
+        "message": "effective_from must be after 2025-01-01, when the newest version starts",
+    }
+    assert len(await versions_of(browser, document["id"])) == 1
+    assert len(stored_files(tmp_path)) == 1  # the refused file was deleted again
+
+
+async def test_a_version_without_effective_from_starts_today_which_must_be_after_the_newest(
+    browser: httpx.AsyncClient,
+) -> None:
+    before = india_today()
+    future = await upload(browser, "future", effective_from="2099-01-01")
+    past = await upload(browser, "past", effective_from="2020-01-01")
+
+    refused = await post_version(browser, future["id"], "future-v2")
+    accepted = await post_version(browser, past["id"], "past-v2")
+
+    assert (refused.status_code, accepted.status_code) == (409, 201)
+    assert date.fromisoformat(accepted.json()["effective_from"]) in {before, india_today()}
+
+
+async def test_a_failed_version_does_not_block_its_date_but_keeps_its_number(
+    browser: httpx.AsyncClient, database: Database
+) -> None:
+    document = await upload(browser, "v1", effective_from="2024-01-01")
+    failed = (await post_version(browser, document["id"], "v2", "2026-01-01")).json()
+    async with database.sessions.begin() as session:  # what the worker does when it gives up on a file
+        await session.execute(
+            update(DocumentVersion).where(DocumentVersion.id == UUID(failed["id"])).values(status=DocumentStatus.FAILED)
+        )
+
+    response = await post_version(browser, document["id"], "v3", "2025-01-01")  # before the failed one's date
+
+    assert response.status_code == 201, response.text
+    assert response.json()["version_number"] == 3
+
+
+async def test_a_version_for_someone_elses_document_is_404_like_an_unknown_id_and_stores_nothing(
+    browser: httpx.AsyncClient, open_browser: OpenBrowser, tmp_path: Path
+) -> None:
+    ravis = await upload(await sign_up(open_browser, "ravi"), "ravi-policy")
+
+    theirs = await post_version(browser, ravis["id"], "asha-file")
+    unknown = await post_version(browser, str(uuid4()), "asha-file")
+
+    assert (theirs.status_code, theirs.json()) == (404, unknown.json())
+    assert unknown.json()["detail"]["code"] == "document_not_found"
+    assert len(stored_files(tmp_path)) == 1  # Ravi's only
+
+
+async def test_only_an_admin_can_add_a_version_to_a_shared_document(
+    browser: httpx.AsyncClient, open_browser: OpenBrowser, database: Database, tmp_path: Path
+) -> None:
+    admin = await make_admin(open_browser, database, "root")
+    shared = await upload(admin, "circular", shared="true", effective_from="2024-01-01")
+
+    refused = await post_version(browser, shared["id"], "asha-v2", "2025-01-01")
+    accepted = await post_version(admin, shared["id"], "circular-v2", "2025-01-01")
+
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "admin_required")
+    assert accepted.status_code == 201, accepted.text
+    assert [v["version_number"] for v in await versions_of(browser, shared["id"])] == [1, 2]  # every user sees it
+    assert len(stored_files(tmp_path)) == 2
+
+
+async def test_a_version_with_a_file_you_already_have_is_409_naming_where_it_is(
+    browser: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    first = await upload(browser, "first", effective_from="2024-01-01")
+    other = await upload(browser, "other")
+
+    same_document = await post_version(browser, first["id"], "first", "2025-01-01")
+    other_document = await post_version(browser, first["id"], "other", "2025-01-01")
+
+    assert [r.status_code for r in (same_document, other_document)] == [409, 409]
+    assert [r.json()["detail"]["document_id"] for r in (same_document, other_document)] == [first["id"], other["id"]]
+    assert len(stored_files(tmp_path)) == 2
+
+
+async def test_a_version_file_gets_the_same_checks_as_an_upload(browser: httpx.AsyncClient, tmp_path: Path) -> None:
+    document = await upload(browser, "v1", effective_from="2024-01-01")
+    url = f"/documents/{document['id']}/versions"
+
+    wrong_type = await browser.post(url, files={"file": ("v2.exe", b"MZ", "application/octet-stream")})
+    fake_pdf = await browser.post(url, files={"file": ("v2.pdf", b"<html></html>", "application/pdf")})
+
+    assert (wrong_type.status_code, fake_pdf.status_code) == (415, 400)
+    assert len(stored_files(tmp_path)) == 1
+
+
+async def test_five_versions_at_once_never_share_a_number_and_keep_dates_in_number_order(
+    browser: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    document = await upload(browser, "v1", effective_from="2024-01-01")
+
+    # Five uploads race for the lock. Whichever order they get it in, each one sees the versions saved before it.
+    responses = await asyncio.gather(
+        *(post_version(browser, document["id"], f"racer-{n}", f"2025-01-0{n}") for n in range(1, 6))
+    )
+
+    statuses = [response.status_code for response in responses]
+    assert set(statuses) <= {201, 409}, statuses  # never a 500 from two versions with the same number
+    refused = {response.json()["detail"]["code"] for response in responses if response.status_code == 409}
+    assert refused <= {"invalid_effective_date"}  # one that got the lock after a later date
+    versions = await versions_of(browser, document["id"])
+    assert [v["version_number"] for v in versions] == list(range(1, statuses.count(201) + 2))  # 1, 2, ... no gaps
+    starts = [v["effective_from"] for v in versions]
+    assert starts == sorted(set(starts))  # strictly later with every number
+    assert len(stored_files(tmp_path)) == len(versions)
+
+
 class BrokenRepository(DocumentRepository):
     def __init__(self) -> None:
         pass
@@ -300,11 +541,16 @@ class BrokenRepository(DocumentRepository):
     async def add(self, document: Document, version: DocumentVersion) -> None:
         raise ConnectionError("database is down")
 
+    async def add_version(self, document_id: UUID, user_id: int, build: VersionBuilder) -> DocumentVersion:
+        raise ConnectionError("database is down")
 
-async def test_file_is_removed_when_the_document_row_cannot_be_saved(tmp_path: Path) -> None:
+
+async def test_file_is_removed_when_the_rows_cannot_be_saved(tmp_path: Path) -> None:
     service = UploadService(LocalStorage(tmp_path), BrokenRepository(), ZoneInfo("Asia/Kolkata"))
 
     with pytest.raises(ConnectionError):
         await service.upload(1, "policy.pdf", build_pdf(policy_lines(2)))
+    with pytest.raises(ConnectionError):
+        await service.add_version(uuid4(), 1, "policy.pdf", build_pdf(policy_lines(2)))
 
     assert stored_files(tmp_path) == []

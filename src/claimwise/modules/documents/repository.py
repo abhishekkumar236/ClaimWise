@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import cast
@@ -26,7 +27,20 @@ class ClaimedJob:
 
 
 class DuplicateFileError(Exception):
-    """This owner (or the shared library) already holds a file with the same SHA-256."""
+    """This owner (or the shared library) already holds a file with the same SHA-256.
+    `document_id`: the document holding it (None only if it was deleted in the meantime)."""
+
+    def __init__(self, document_id: UUID | None) -> None:
+        super().__init__(f"duplicate file, held by document {document_id}")
+        self.document_id = document_id
+
+
+class DocumentNotFoundError(Exception):
+    """No document with this id that the user may see (unknown and someone else's look the same)."""
+
+
+# Gets the locked document and its versions (1, 2, 3, ...); returns the new version, or raises to refuse it.
+VersionBuilder = Callable[[Document, list[DocumentVersion]], DocumentVersion]
 
 
 class DocumentRepository:
@@ -40,15 +54,57 @@ class DocumentRepository:
     async def add(self, document: Document, version: DocumentVersion) -> None:
         """A new document and its first version, in one transaction. DuplicateFileError when the unique index finds
         the same file for the same owner: the database decides, so two identical uploads at once can't both pass."""
+        owner_id, sha256 = version.owner_id, version.sha256  # plain values, still readable after a rollback
         try:
             async with self._sessions.begin() as session:
                 session.add(document)
                 await session.flush()  # INSERT the document now: the version's foreign key needs its row
                 session.add(version)
         except IntegrityError as error:
-            if violated_constraint(error) == self._DUPLICATE_FILE:
-                raise DuplicateFileError from error
-            raise
+            raise await self._duplicate_or_same(error, owner_id, sha256) from error
+
+    async def add_version(self, document_id: UUID, user_id: int, build: VersionBuilder) -> DocumentVersion:
+        """Adds a version to a document `user_id` may see, while holding a lock on the document row.
+
+        Two uploads to one document at the same time take turns at the lock: the second one waits, then sees the
+        first one's version, so they become versions 2 and 3, never two 2s. The unique index on
+        (document_id, version_number) is the backstop if a future code path forgets the lock.
+        DocumentNotFoundError: no such document for this user. DuplicateFileError: as in add()."""
+        owner_id: int | None = None
+        sha256 = ""
+        try:
+            async with self._sessions.begin() as session:
+                # FOR UPDATE: other transactions that want this row wait here until we commit or roll back.
+                document = await session.scalar(
+                    select(Document).where(Document.id == document_id, self._visible_to(user_id)).with_for_update()
+                )
+                if document is None:
+                    raise DocumentNotFoundError
+                versions = await session.scalars(
+                    select(DocumentVersion)
+                    .where(DocumentVersion.document_id == document_id)
+                    .order_by(DocumentVersion.version_number)
+                )
+                version = build(document, list(versions))  # the service's rules; raising here rolls back
+                owner_id, sha256 = version.owner_id, version.sha256  # plain values, still readable after a rollback
+                session.add(version)
+            return version  # the commit (and so the INSERT) ran when the `with` block ended
+        except IntegrityError as error:
+            raise await self._duplicate_or_same(error, owner_id, sha256) from error
+
+    async def _duplicate_or_same(self, error: IntegrityError, owner_id: int | None, sha256: str) -> Exception:
+        """DuplicateFileError (with the document holding the file) if the duplicate rule refused the write; any
+        other IntegrityError is a bug or a race we don't expect, so it goes up unchanged."""
+        if violated_constraint(error) != self._DUPLICATE_FILE:
+            return error
+        # NULL never equals NULL in SQL, so a shared file (owner_id NULL) needs IS NULL. Both forms use the
+        # unique index (owner_id, sha256).
+        same_owner = DocumentVersion.owner_id.is_(None) if owner_id is None else DocumentVersion.owner_id == owner_id
+        async with self._sessions() as session:
+            holder = await session.scalar(
+                select(DocumentVersion.document_id).where(same_owner, DocumentVersion.sha256 == sha256)
+            )
+        return DuplicateFileError(holder)
 
     async def get_visible(self, document_id: UUID, user_id: int) -> tuple[Document, list[DocumentVersion]] | None:
         """The document with its versions (1, 2, 3, ...) if `user_id` may see it, else None. Not yours and not found
