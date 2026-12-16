@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import time
 from datetime import date
 from io import BytesIO
@@ -10,12 +11,13 @@ from uuid import UUID, uuid4
 from docx import Document as DocxDocument
 
 from claimwise.embeddings.embedder import Embedder, EmbeddingError
-from claimwise.embeddings.qdrant_store import QdrantStore
+from claimwise.embeddings.qdrant_store import QdrantStore, VectorData, day_number
 from claimwise.ingestion.chunk_extractor import ChunkExtractor
 from claimwise.ingestion.parser import FileType
 from claimwise.ingestion.text_chunker import TextChunker
 from claimwise.modules.documents.models import Document, DocumentStatus, DocumentVersion
 from claimwise.modules.documents.repository import DocumentRepository
+from claimwise.modules.retrieval.chat_model import ChatModel, ChatModelError, ChatReply
 from claimwise.storage.storage import Storage
 from claimwise.workers.cpu_pool import CpuPool
 from claimwise.workers.ingestion_pipeline import IngestionPipeline
@@ -83,6 +85,44 @@ class FakeEmbedder(Embedder):
         if self.error is not None:
             raise self.error
         return [[byte / 255 + 0.01 for byte in hashlib.sha256(text.encode()).digest()[:DIM]] for text in texts]
+
+
+class FakeChatModel(ChatModel):
+    """Answers with a fixed reply (a dict is sent as JSON) or raises a fixed error. Records every call."""
+
+    def __init__(self, reply: dict[str, object] | str | ChatModelError) -> None:
+        self.reply = reply
+        self.calls: list[tuple[str, str]] = []  # (system, user)
+
+    async def json_reply(self, system: str, user: str, schema_name: str, schema: dict[str, object]) -> ChatReply:
+        self.calls.append((system, user))
+        if isinstance(self.reply, ChatModelError):
+            raise self.reply
+        text = self.reply if isinstance(self.reply, str) else json.dumps(self.reply)
+        return ChatReply(text=text, input_tokens=600, output_tokens=150)
+
+
+def plan_reply(
+    intent: str = "lookup",
+    groups: list[dict[str, str]] | None = None,
+    variations: list[str] | None = None,
+    step_back: str = "",
+    label: str = "in_scope",
+) -> dict[str, object]:
+    """A model answer in the planner's schema. Groups default to one search for "free-look period"."""
+    if groups is None:
+        groups = [group("Free-look period", "free-look period")]
+    return {
+        "label": label,
+        "intent": intent,
+        "groups": groups,
+        "variations": variations or [],
+        "step_back": step_back,
+    }
+
+
+def group(name: str, query: str, scope: str = "all", start: str = "", end: str = "") -> dict[str, str]:
+    return {"name": name, "query": query, "scope": scope, "period_from": start, "period_to": end}
 
 
 def make_pipeline(
@@ -196,3 +236,46 @@ async def run_until_done(
         for worker in workers:
             worker.stop()
         await asyncio.gather(*tasks)
+
+
+# Chunks put straight into Qdrant (search tests: M3 store, M5 retriever and /ask).
+
+
+def axis(n: int, length: float = 1.0) -> list[float]:
+    """A vector along axis n. Two different axes are unrelated in meaning (cosine similarity 0)."""
+    return [length if i == n else 0.0 for i in range(DIM)]
+
+
+async def put(
+    store: QdrantStore,
+    text: str,
+    vector: list[float],
+    version: str,
+    *,
+    document: str = "",
+    chunk_index: int = 0,
+    owner_id: int | None = None,
+    live: bool = True,
+    start: date = date(2024, 1, 1),
+    end: date | None = None,
+    version_number: int = 1,
+    title: str = "Master circular",
+) -> str:
+    """Saves one chunk with the payload the worker writes (design 11.2); returns its point id."""
+    payload: dict[str, str | int | bool] = {
+        "document_id": document or version,
+        "version_id": version,
+        "version_number": version_number,
+        "title": title,
+        "file_type": "pdf",
+        "shared": owner_id is None,
+        "live": live,
+        "effective_from": day_number(start),
+        "effective_to": day_number(end),
+        "chunk_index": chunk_index,
+    }
+    if owner_id is not None:
+        payload["owner_id"] = owner_id
+    point_id = str(uuid4())
+    await store.save_embeddings([VectorData(id=point_id, vector=vector, text=text, payload=payload)])
+    return point_id

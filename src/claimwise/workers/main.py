@@ -5,6 +5,7 @@ from pathlib import Path
 from types import FrameType
 
 from claimwise.core.config import get_settings
+from claimwise.core.logs import configure_logging
 from claimwise.db.database import Database
 from claimwise.embeddings.openrouter_embedder import OpenRouterEmbedder
 from claimwise.embeddings.qdrant_store import QdrantStore
@@ -67,7 +68,7 @@ def _stop_on_signals(worker: IngestionWorker) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    configure_logging()
     asyncio.run(run_worker())
 
 

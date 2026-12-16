@@ -18,7 +18,12 @@ from qdrant_client import models
 from sqlalchemy import update
 
 from claimwise.embeddings.embedder import EmbeddingError
-from claimwise.embeddings.qdrant_store import QdrantStore, day_number
+from claimwise.embeddings.qdrant_store import (
+    ChunkFilter,
+    KeywordSearch,
+    QdrantStore,
+    day_number,
+)
 from claimwise.modules.documents.models import DocumentStatus, DocumentVersion
 from claimwise.modules.documents.repository import Activation, DocumentRepository
 from claimwise.modules.users.models import User
@@ -245,6 +250,24 @@ async def test_each_chunk_carries_its_version_document_owner_and_dates_and_start
     assert (one_v2.payload or {})["version_number"] == 2 and (one_v2.payload or {})["effective_from"] == 20260401
     assert one_v1.id != one_v2.id  # chunk 0 of each version: different points
     assert ((mine.payload or {})["owner_id"], (mine.payload or {})["shared"]) == (asha.id, False)
+
+
+async def test_a_version_is_found_by_search_only_once_it_is_activated(
+    repository: DocumentRepository, storage: LocalStorage, cpu_pool: CpuPool, vector_store: QdrantStore
+) -> None:
+    version_id = await add_document(repository, storage, "html", build_html(["The free-look period is 30 days."]))
+    pipeline = make_pipeline(storage, cpu_pool, FakeEmbedder(), vector_store)
+    job = await repository.claim_next(600, 3)
+    assert job is not None
+    chunk_count = await pipeline.run(job)  # saved, hidden
+    today = date(2026, 12, 16)
+    search = KeywordSearch("free-look period", ChunkFilter(user_id=1, start=today, end=today), limit=10)
+
+    assert await vector_store.search([search]) == [[]]
+
+    assert await repository.activate(job, chunk_count, pipeline.publish)
+    [[chunk]] = await vector_store.search([search])
+    assert chunk.version_id == str(version_id)
 
 
 async def test_versions_finishing_out_of_order_still_get_the_right_dates(

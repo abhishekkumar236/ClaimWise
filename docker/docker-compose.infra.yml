@@ -26,9 +26,30 @@ services:
     networks:
       - claimwise
 
+  redis:
+    image: redis:8-alpine
+    container_name: claimwise_redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6381:6379" # this machine only; 6379 is video_conf's, 6380 Astrotalk's
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env} # only this value enters the container
+    # $$ reaches the container as $: the shell inside it reads the password from its environment.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - redis_data:/data # attack strikes, blocks and the 60 s cache (design 11.3)
+    networks:
+      - claimwise
+
 volumes:
   qdrant_data:
   postgres_data:
+  redis_data:
 
 networks:
   claimwise:

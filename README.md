@@ -2,8 +2,10 @@
 
 A backend for questions about Indian insurance documents (policies, claims, regulations). Users sign up and upload PDF,
 DOCX or HTML files. A background worker splits each file into chunks, embeds them and stores them in Qdrant for search.
+Users ask questions on `POST /ask` and get the matching passages back as a stream of events.
 
-Built with FastAPI, PostgreSQL, Qdrant and OpenRouter (embeddings), managed with uv.
+Built with FastAPI, PostgreSQL, Qdrant, Redis, OpenRouter (embeddings) and a chat model (Gemini or OpenRouter, D36),
+managed with uv.
 
 ## How it fits together
 
@@ -12,8 +14,10 @@ Built with FastAPI, PostgreSQL, Qdrant and OpenRouter (embeddings), managed with
                                           │          users, login    │    └─────► Qdrant (chunks + vectors)
                                           │          sessions,       │
                                           │          documents       │
-                                          └──► uploads volume ◄──────┘
-                                               (the API saves files, the workers read them)
+                                          ├──► uploads volume ◄──────┘
+                                          │    (the API saves files, the workers read them)
+                                          └──► for questions: chat model (Gemini), OpenRouter (embeddings), Qdrant,
+                                               Redis (strikes, blocks, a 60-second cache)
 ```
 
 1. The **API** handles signup, login and uploads. It saves each file to the uploads folder and adds a `queued` row to
@@ -21,6 +25,8 @@ Built with FastAPI, PostgreSQL, Qdrant and OpenRouter (embeddings), managed with
 2. A **worker** claims the row, reads the file, splits it into chunks, embeds them through OpenRouter and saves them
    in Qdrant. Then it marks the row `ready`, or `failed` with a reason.
 3. The **gateway** (nginx) is the single entry point and spreads requests over all API copies.
+4. On **`POST /ask`** the API checks the question, asks the chat model for a search plan, searches Qdrant and streams
+   the passages it found (section 6).
 
 ## Requirements
 
@@ -37,15 +43,20 @@ Built with FastAPI, PostgreSQL, Qdrant and OpenRouter (embeddings), managed with
    - `JWT_SECRET`: 32+ random characters. Generate one with
      `uv run python -c "import secrets; print(secrets.token_urlsafe(64))"`.
    - `OPENROUTER_API_KEY`: your OpenRouter key, used for embeddings.
+   - `CHAT_PROVIDER` and `CHAT_MODEL`: who runs the chat model that labels and plans questions. The default is
+     `gemini` with `gemini-3.1-flash-lite`; it needs `GEMINI_API_KEY`, a free key from aistudio.google.com. With
+     `openrouter`, the OpenRouter key is used and the model must support structured outputs. The app doesn't start if
+     the chosen provider's key is missing.
    - `POSTGRES_PASSWORD`: letters, digits, `-` and `_` only, because it is also put into a database URL. Use the same
      value in `DATABASE_URL`.
    - Keep `localhost` in `DATABASE_URL` and `QDRANT_URL`. That is right when the app runs on your machine; inside
      Docker, `compose.yaml` replaces them with the service names.
-2. Start PostgreSQL and Qdrant:
+2. Start PostgreSQL, Qdrant and Redis (from the project folder; `--env-file .env` gives Redis its password):
    ```
-   docker compose -f docker/docker-compose.infra.yml up -d
+   docker compose --env-file .env -f docker/docker-compose.infra.yml up -d
    ```
-   PostgreSQL listens on `localhost:5433`, Qdrant on `localhost:6333`. They keep running when you stop the app.
+   PostgreSQL listens on `localhost:5433`, Qdrant on `localhost:6333`, Redis on `localhost:6381` (this machine
+   only). They keep running when you stop the app.
 
 ## 2. Run in Docker
 
@@ -107,14 +118,18 @@ the job would fail. Run either both on your machine or both in Docker. Both use 
 
 ## 4. Tests and checks
 
-PostgreSQL and Qdrant must be running (step 1.2). The tests use a separate database, `claimwise_test`, and a new Qdrant
-collection per test, so they never touch the app's data.
+PostgreSQL, Qdrant and Redis must be running (step 1.2). The tests use a separate database, `claimwise_test`, a new
+Qdrant collection per test and Redis database 15, so they never touch the app's data. They never call OpenRouter or
+Gemini: fakes stand in for them.
 
 ```
 uv run pytest -q
-uv run mypy src tests
-uv run ruff check src tests
+uv run mypy src tests evals
+uv run ruff check src tests evals
 ```
+
+`uv run python evals/gate_eval.py` sends the 100 questions in `evals/gate_cases.jsonl` to the real chat model and
+writes the result to `evals/results/` (about 100 requests; see design section 17 for the last run).
 
 ## 5. Using the API
 
@@ -131,6 +146,7 @@ Every path starts with `/api/v1`.
 | `POST /documents/{id}/versions` (multipart: `file`, `effective_from?`): the next version; it must start after the newest | your own document, or admins for shared ones |
 | `GET /documents?offset=&limit=` (max 50): shared documents and your own, newest first | logged in |
 | `GET /documents/{id}`: the document with its versions and their processing status | shared, or your own (else 404) |
+| `POST /ask` (JSON, section 6): searches shared documents and your own, answers as a stream of events | logged in |
 
 **Login uses cookies.** Login sets three cookies: `access_token` (15 minutes), `refresh_token` (30 days) and
 `csrf_token`.
@@ -144,6 +160,33 @@ Errors look like `{"detail": {"code": "…", "message": "…"}}`. The `code` nev
 
 > The interactive docs at `/docs` don't send the `X-CSRF-Token` header. Once you're logged in there, changing requests
 > get `403`. Use curl, Postman or the web app for those.
+
+## 6. Asking a question
+
+Send `POST /api/v1/ask` with a JSON body. Only `question` is needed:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `question` | | at most 2000 characters after cleaning |
+| `as_of` | today in India | the date the rules should be in force, `YYYY-MM-DD` |
+| `mode` | `hybrid` | `hybrid`, `dense` (meaning only) or `keyword` |
+| `variations`, `subqueries`, `step_back` | `true` | parts of the search plan, switchable to compare results |
+| `limit` | 10 | passages in the answer, 1 to 30 |
+
+The answer is a stream of Server-Sent Events (`text/event-stream`), in this order:
+
+1. Progress: `stage` `{"stage": "planning"}`, `plan` (what will be searched), `stage` `{"stage": "searching"}`. A
+   question that needs no search stops earlier; a plain "hello" gets no progress events at all.
+2. One of: `results` (the passages, grouped), `message` (a greeting, an off-topic or refused question, or nothing
+   found), or `error` (`search_unavailable` or `internal_error`).
+3. Always `done` last, with the outcome: `results`, `reply`, `not_found`, `refused` or `error`.
+
+Asking the same question again within 60 seconds replays the stored events. A user who sends 5 refused questions
+within 10 minutes gets `429 temporarily_blocked` for 15 minutes, with a `Retry-After` header. Errors before the
+stream starts are normal HTTP errors: `401`, `403 csrf_failed`, `422` (bad body), `429`.
+
+In a browser, read the stream with `fetch` (not `EventSource`, which can only send GET) and split it on blank lines.
+Full details: [docs/r1-design.md](docs/r1-design.md), section 12.
 
 ## Troubleshooting
 

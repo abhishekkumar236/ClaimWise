@@ -5,17 +5,20 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import AsyncExitStack
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from helpers import DIM
+from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from claimwise.core.config import get_settings
+from claimwise.core.redis_client import create_redis
 from claimwise.db.base import Base
 from claimwise.db.database import Database
 from claimwise.db.dependencies import get_sessions
@@ -78,6 +81,22 @@ async def vector_store() -> AsyncIterator[QdrantStore]:
     yield store
     await store.client.delete_collection(store.collection)
     await store.close()
+
+
+TEST_REDIS_DB = 15  # the app uses database 0 of the same Redis
+
+
+@pytest.fixture
+async def redis_client() -> AsyncIterator[Redis]:
+    """Redis database 15, emptied before and after each test."""
+    # A database number in the URL wins over a db= argument in redis-py, so put 15 into the URL itself.
+    url = urlsplit(get_settings().redis_url.get_secret_value())._replace(path=f"/{TEST_REDIS_DB}").geturl()
+    client = create_redis(url)
+    assert client.connection_pool.connection_kwargs["db"] == TEST_REDIS_DB  # never empty the app's database
+    await client.flushdb()
+    yield client
+    await client.flushdb()
+    await client.aclose()
 
 
 @pytest.fixture(scope="session")

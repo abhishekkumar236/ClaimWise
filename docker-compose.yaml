@@ -13,6 +13,7 @@ x-app: &app
     # Inside Docker, services are reached by name, not localhost. These override the .env values.
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
     QDRANT_URL: http://qdrant:6333
+    REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
   networks:
     - claimwise
   restart: unless-stopped

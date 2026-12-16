@@ -1,9 +1,17 @@
+from enum import StrEnum
 from functools import lru_cache
 from typing import Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ChatProvider(StrEnum):
+    """Where the chat model runs (D36). Both speak the OpenAI chat API."""
+
+    OPENROUTER = "openrouter"  # key: OPENROUTER_API_KEY
+    GEMINI = "gemini"  # Google's Gemini API; key: GEMINI_API_KEY
 
 
 class Settings(BaseSettings):
@@ -41,6 +49,33 @@ class Settings(BaseSettings):
     # "Today" for business dates (a version's default effective_from), from the server's clock. An IANA name.
     business_timezone: str = "Asia/Kolkata"
 
+    # Questions: the gate (design 8) and the plan (design 9). Redis holds strikes, blocks and the short cache.
+    redis_url: SecretStr                                                    # holds the Redis password
+    chat_provider: ChatProvider = ChatProvider.GEMINI                       # who runs chat_model (D36)
+    chat_model: str = "gemini-3.1-flash-lite"                               # labels and plans questions
+    gemini_api_key: SecretStr | None = None                                 # needed when chat_provider is gemini
+    chat_timeout_seconds: float = Field(default=20, gt=0)                   # then the fallback plan is used (D14)
+    ask_embedding_timeout_seconds: float = Field(default=10, gt=0)          # per try, 1 retry; then an `error` event
+    max_question_chars: int = Field(default=2000, ge=1)                     # after cleaning
+    strike_limit: int = Field(default=5, ge=1)                              # refused attacks within the window ...
+    strike_window_minutes: int = Field(default=10, ge=1)
+    block_minutes: int = Field(default=15, ge=1)                            # ... block asking for this long
+    ask_cache_seconds: int = Field(default=60, ge=0)                        # same question again: stored events; 0 = off
+    query_variations_enabled: bool = True                                   # D32; each can also be switched off per request
+    query_variations: int = Field(default=3, ge=0, le=5)
+    query_subqueries_enabled: bool = True
+    query_step_back_enabled: bool = True
+    max_query_groups: int = Field(default=5, ge=1, le=10)
+
+    # Retrieval (design 10).
+    retrieval_limit: int = Field(default=10, ge=1, le=50)                   # chunks per answer, shared between groups
+    retrieval_candidates: int = Field(default=30, ge=1, le=200)             # per list, before merging
+    max_chunks_per_document: int = Field(default=3, ge=1)
+    min_dense_score: float = Field(default=0.3, ge=0, le=1)                 # weaker meaning matches are dropped (M5, design 17)
+    rrf_k: int = Field(default=60, ge=1)
+    keyword_weight_for_references: float = Field(default=2.0, gt=0)         # when the question cites "Section 45" etc.
+    howto_neighbours: int = Field(default=1, ge=0, le=3)                    # chunks before and after each how-to hit
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
@@ -59,6 +94,19 @@ class Settings(BaseSettings):
         except (ZoneInfoNotFoundError, ValueError) as error:
             raise ValueError(f"unknown time zone {value!r}; use an IANA name such as 'Asia/Kolkata'") from error
         return value
+
+    @model_validator(mode="after")
+    def _chat_key_present(self) -> Self:
+        self.chat_api_key()  # a missing key stops the app at startup, not at the first question
+        return self
+
+    def chat_api_key(self) -> str:
+        """The API key of chat_provider."""
+        if self.chat_provider is ChatProvider.OPENROUTER:
+            return self.openrouter_api_key
+        if self.gemini_api_key is None:
+            raise ValueError("GEMINI_API_KEY is needed when CHAT_PROVIDER is gemini")
+        return self.gemini_api_key.get_secret_value()
 
 
 @lru_cache
