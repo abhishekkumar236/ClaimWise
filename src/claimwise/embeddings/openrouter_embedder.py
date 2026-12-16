@@ -6,17 +6,21 @@ from claimwise.embeddings.embedder import Embedder, EmbeddingError
 class OpenRouterEmbedder(Embedder):
     """Embeddings from OpenRouter (OpenAI-compatible API)."""
 
-    _TIMEOUT_SECONDS = 30.0
-    # The SDK retries 408/409/429/5xx and connection errors itself, with backoff (and Retry-After when sent).
-    _MAX_RETRIES = 4
     _RETRYABLE_STATUS = frozenset({408, 409, 429})
 
-    def __init__(self, api_key: str, model: str, dimension: int) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        dimension: int,
+        timeout_seconds: float = 30.0,  # the worker can wait; a question (POST /ask) passes less
+        max_retries: int = 4,  # the SDK retries 408/409/429/5xx and connection errors itself, with backoff
+    ) -> None:
         self._client = AsyncOpenAI(
             api_key=api_key,
             base_url="https://openrouter.ai/api/v1",
-            timeout=self._TIMEOUT_SECONDS,
-            max_retries=self._MAX_RETRIES,
+            timeout=timeout_seconds,
+            max_retries=max_retries,
         )
         self._model = model
         self._dimension = dimension
@@ -61,3 +65,6 @@ class OpenRouterEmbedder(Embedder):
                 retryable=False,
             )
         return vectors
+
+    async def close(self) -> None:
+        await self._client.close()

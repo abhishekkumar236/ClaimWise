@@ -1,8 +1,11 @@
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
+from enum import StrEnum
 from itertools import batched
 from typing import ClassVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from qdrant_client import AsyncQdrantClient, models
 
 # The two vectors every chunk has (D9). Names, because a collection with more than one vector must name them.
@@ -19,6 +22,73 @@ def day_number(day: date | None) -> int:
     """Dates in the payload are numbers, so date rules are plain number ranges: 2024-05-29 -> 20240529.
     None (no end date yet) -> OPEN_END."""
     return OPEN_END if day is None else day.year * 10000 + day.month * 100 + day.day
+
+
+def date_of(day: int) -> date | None:
+    """The reverse of day_number: 20240529 -> 2024-05-29; OPEN_END -> None."""
+    return None if day == OPEN_END else date(day // 10000, day // 100 % 100, day % 100)
+
+
+class SearchMode(StrEnum):
+    """Which lists a question is searched with (the request's `mode`)."""
+
+    HYBRID = "hybrid"  # meaning + keywords, merged (D35)
+    DENSE = "dense"  # meaning only
+    KEYWORD = "keyword"  # keywords only
+
+
+@dataclass(frozen=True)
+class ChunkFilter:
+    """Which chunks a read may return. Every search and fetch takes one: there is no unfiltered read.
+    The version must be in effect at some time from `start` to `end` (both included); start == end means "on that day"."""
+
+    user_id: int
+    start: date
+    end: date
+    mine_only: bool = False  # scope `mine`: the user's own documents only, no shared ones
+
+    def __post_init__(self) -> None:
+        if self.start > self.end:
+            raise ValueError(f"the period starts after it ends: {self.start} > {self.end}")
+
+
+@dataclass(frozen=True)
+class DenseSearch:
+    """Chunks nearest in meaning to `vector`, best first; none with a cosine similarity below `min_score`."""
+
+    vector: list[float]
+    where: ChunkFilter
+    limit: int
+    min_score: float | None = None
+
+
+@dataclass(frozen=True)
+class KeywordSearch:
+    """Chunks sharing words with `text`, best BM25 score first. A chunk with none of the words never comes back."""
+
+    text: str
+    where: ChunkFilter
+    limit: int
+
+
+class FoundChunk(BaseModel):
+    """A chunk read back from Qdrant. Built from the stored payload, so a malformed point fails here, loudly."""
+
+    id: str
+    score: float  # cosine similarity (dense), BM25 score (keyword), 0 when fetched by number
+    document_id: str
+    version_id: str
+    version_number: int
+    title: str
+    chunk_index: int
+    text: str
+    effective_from: date
+    effective_to: date | None  # None = open (no newer ready version)
+
+    @field_validator("effective_from", "effective_to", mode="before")
+    @classmethod
+    def _from_day_number(cls, value: object) -> object:
+        return date_of(value) if isinstance(value, int) else value
 
 
 class CollectionLayoutError(Exception):
@@ -118,6 +188,77 @@ class QdrantStore:
             ),
             wait=True,
         )
+
+    async def search(self, searches: Sequence[DenseSearch | KeywordSearch]) -> list[list[FoundChunk]]:
+        """Runs every search in ONE request to Qdrant. Returns one ranked list per search, in the same order."""
+        if not searches:
+            return []
+        responses = await self.client.query_batch_points(
+            collection_name=self.collection, requests=[self._request(search) for search in searches]
+        )
+        return [[self._found(point.id, point.score, point.payload) for point in response.points] for response in responses]
+
+    async def fetch_chunks(self, wanted: dict[str, set[int]], where: ChunkFilter) -> list[FoundChunk]:
+        """Chunks by number, {version_id: {chunk numbers}}, still only those `where` allows. Sorted by version, then
+        number. For a how-to answer's neighbouring chunks (D33)."""
+        count = sum(len(numbers) for numbers in wanted.values())
+        if count == 0:
+            return []
+        by_number = models.Filter(
+            should=[
+                models.Filter(
+                    must=[
+                        models.FieldCondition(key="version_id", match=models.MatchValue(value=version_id)),
+                        models.FieldCondition(key="chunk_index", match=models.MatchAny(any=sorted(numbers))),
+                    ]
+                )
+                for version_id, numbers in wanted.items()
+            ]
+        )
+        records, _ = await self.client.scroll(
+            collection_name=self.collection,
+            scroll_filter=models.Filter(must=[self._filter(where), by_number]),
+            limit=count,
+            with_payload=True,
+        )
+        chunks = [self._found(record.id, 0.0, record.payload) for record in records]
+        return sorted(chunks, key=lambda chunk: (chunk.version_id, chunk.chunk_index))
+
+    def _request(self, search: DenseSearch | KeywordSearch) -> models.QueryRequest:
+        if isinstance(search, DenseSearch):
+            return models.QueryRequest(
+                query=search.vector,
+                using=DENSE,
+                filter=self._filter(search.where),
+                score_threshold=search.min_score,
+                limit=search.limit,
+                with_payload=True,
+            )
+        return models.QueryRequest(
+            query=models.Document(text=search.text, model=BM25_MODEL),  # Qdrant makes the bm25 vector, as when saving
+            using=BM25,
+            filter=self._filter(search.where),
+            limit=search.limit,
+            with_payload=True,
+        )
+
+    def _filter(self, where: ChunkFilter) -> models.Filter:
+        """The one place that decides what a user may see (D16) and which versions are in effect (5.1, D29)."""
+        mine = models.FieldCondition(key="owner_id", match=models.MatchValue(value=where.user_id))
+        shared = models.FieldCondition(key="shared", match=models.MatchValue(value=True))
+        return models.Filter(
+            must=[
+                mine if where.mine_only else models.Filter(should=[shared, mine]),  # should = at least one of them
+                models.FieldCondition(key="live", match=models.MatchValue(value=True)),  # activated versions only
+                # In effect at some time in [start, end]: starts on or before the end, and ends after the start.
+                # An open version ends at OPEN_END, later than any real date.
+                models.FieldCondition(key="effective_from", range=models.Range(lte=day_number(where.end))),
+                models.FieldCondition(key="effective_to", range=models.Range(gt=day_number(where.start))),
+            ]
+        )
+
+    def _found(self, point_id: models.ExtendedPointId, score: float, payload: dict[str, object] | None) -> FoundChunk:
+        return FoundChunk.model_validate({**(payload or {}), "id": str(point_id), "score": score})
 
     async def update_version(self, version_id: str, fields: dict[str, int | bool]) -> None:
         """Sets these payload fields on every chunk of the version; its other fields stay as they are."""
