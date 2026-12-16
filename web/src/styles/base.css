@@ -1,0 +1,81 @@
+/* Page defaults. Only element selectors here; anything with a name lives in components.css or utilities.css. */
+
+@layer base {
+  :root {
+    color-scheme: light dark; /* no data-theme: follow the device */
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 5rem; /* anchors land below the sticky header */
+  }
+
+  body {
+    @apply bg-paper font-sans text-base text-ink antialiased;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-medium text-ink;
+    text-wrap: balance;
+  }
+
+  p,
+  li,
+  dd {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background-color: var(--color-marker);
+    color: var(--color-on-marker);
+  }
+
+  /* One focus style everywhere: a 2px ink outline, offset so it never touches the control */
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  /* <mark> is the highlighter: the words that matched the question */
+  mark {
+    color: var(--color-on-marker);
+    background-color: transparent;
+    background-image: linear-gradient(var(--color-marker), var(--color-marker));
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    border-radius: 0.2em 0.35em 0.25em 0.3em; /* a little uneven, like a real marker stroke */
+    padding: 0.02em 0.16em;
+    margin-inline: -0.06em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  svg {
+    flex-shrink: 0;
+  }
+
+  [hidden] {
+    display: none !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

@@ -1,0 +1,12 @@
+/* Entry stylesheet (D43). Order matters: tokens first, then page defaults, components and utilities.
+   Copied from docs/design/prototype/styles/; from now on this folder is the one to change. */
+
+/* source("../"): Tailwind looks for class names in src/ only (components, pages, lib) */
+@import "tailwindcss" source("../");
+@import "./theme.css";
+@import "./base.css";
+@import "./components.css";
+@import "./marketing.css";
+@import "./auth.css";
+@import "./shell.css";
+@import "./utilities.css";

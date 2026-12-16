@@ -1,0 +1,132 @@
+/* Marketing page only (/, legal pages). The app's screens don't use these. */
+
+@layer components {
+  /* Sticky header: a line appears once the page scrolls */
+  .site-header {
+    transition: box-shadow var(--dur-base) var(--ease-out);
+  }
+  .site-header[data-scrolled] {
+    box-shadow: 0 1px 0 var(--color-line);
+  }
+
+  /* Hero: a page of small print, cut off at the bottom of the section like paper running on */
+  .sheet {
+    @apply relative -mb-px max-h-[30rem] overflow-hidden rounded-t-xl bg-surface shadow-lift md:max-h-[27rem];
+  }
+  .clause {
+    @apply grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-2 md:grid-cols-[3rem_minmax(0,1fr)];
+  }
+  .clause-no {
+    @apply pt-[0.2em] font-sans text-xs text-faint tabular-nums;
+  }
+  .clause-match {
+    @apply text-ink;
+  }
+  .note {
+    @apply border-l border-line-strong pl-4 md:self-center;
+  }
+
+  /* How it works */
+  .step-visual {
+    @apply grid min-h-36 content-center rounded-xl bg-sunken p-5;
+  }
+
+  /* Question types: horizontal scroller on small screens, a vertical list on large ones */
+  .qtypes {
+    @apply -mx-1 flex gap-1 overflow-x-auto px-1 pb-1 lg:mx-0 lg:grid lg:overflow-visible lg:px-0;
+    scrollbar-width: none;
+  }
+  .qtype {
+    @apply flex min-h-11 shrink-0 cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-left text-muted hover:text-ink lg:py-3;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+  .qtype[aria-selected="true"] {
+    @apply bg-surface text-ink shadow-sm;
+  }
+  .qtype-name {
+    @apply block text-sm font-medium whitespace-nowrap;
+  }
+  .qtype-desc {
+    @apply hidden text-xs text-faint lg:block;
+  }
+
+  /* Versions band: pick a date, see which version applied */
+  .asof {
+    @apply inline-flex min-h-11 cursor-pointer items-center rounded-full px-4 text-sm text-muted shadow-ring hover:text-ink tabular-nums;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+  .asof[aria-pressed="true"] {
+    @apply bg-primary text-on-primary shadow-none;
+  }
+  .timeline-track {
+    @apply relative h-9 rounded-md bg-sunken;
+  }
+  .timeline-seg {
+    @apply absolute inset-y-1 flex items-center rounded-sm px-2.5 text-xs font-medium text-muted;
+    box-shadow: inset 0 0 0 1px var(--color-line-strong);
+    transition:
+      background-color var(--dur-base) var(--ease-out),
+      color var(--dur-base) var(--ease-out);
+  }
+  .timeline-seg[data-active] {
+    @apply bg-tint text-ink;
+  }
+  .timeline-pin {
+    @apply absolute -inset-y-1.5 w-0.5 rounded-full bg-marker;
+    left: 100%;
+    transition: left var(--dur-slow) var(--ease-out);
+  }
+  .timeline-years {
+    @apply mt-2 grid grid-cols-6 text-xs text-faint tabular-nums;
+  }
+
+  .footer-col {
+    @apply grid content-start gap-2.5 text-sm;
+  }
+  .footer-col > p {
+    @apply mb-1 font-medium text-ink;
+  }
+  .footer-col > a {
+    @apply w-fit rounded-sm text-muted hover:text-ink;
+  }
+
+  /* Cursor follower (D39): a ring that trails the pointer and grows over things you can click.
+     The normal cursor stays. Added by marketing.js only on mouse devices without reduced motion. */
+  .cursor {
+    @apply pointer-events-none fixed top-0 left-0 z-50 size-8 rounded-full opacity-0;
+    margin: -1rem 0 0 -1rem;
+    box-shadow: inset 0 0 0 1.5px var(--color-ink);
+    transition:
+      opacity var(--dur-base) var(--ease-out),
+      scale var(--dur-base) var(--ease-out),
+      background-color var(--dur-base) var(--ease-out);
+  }
+  .cursor.is-on {
+    opacity: 0.55;
+  }
+  .cursor.is-link {
+    scale: 1.6;
+    opacity: 1;
+    background-color: color-mix(in oklab, var(--color-marker) 35%, transparent);
+    box-shadow: none;
+  }
+}
+
+/* Lenis smooth scrolling (its recommended base styles) */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+.lenis.lenis-stopped {
+  overflow: hidden;
+}

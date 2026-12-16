@@ -1,0 +1,9 @@
+# Keep local packages, builds and env files out of the image's build context. The image needs no .env: the browser
+# talks to the API, not the web server (D44), and the build settings come as build arguments (Dockerfile).
+node_modules
+.next
+.env*
+*.tsbuildinfo
+next-env.d.ts
+Dockerfile
+.dockerignore

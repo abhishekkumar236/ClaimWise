@@ -1,0 +1,364 @@
+/*
+  Component classes: the parts every screen repeats. Markup combines one base class with variants,
+  e.g. class="btn btn-primary btn-lg". Utilities in markup win over these (Tailwind's utilities layer comes later),
+  so `btn btn-primary w-full` works without !important.
+  In the Next.js app, each React component (Button, Field, Badge, Passage...) renders these same classes.
+*/
+
+@layer components {
+  /* Buttons. Height 44px (touch target); btn-sm 40px for dense desktop rows only. */
+  .btn {
+    @apply inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-md px-4 text-sm font-medium whitespace-nowrap select-none;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+  .btn:active {
+    transform: translateY(1px);
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    @apply pointer-events-none opacity-45;
+  }
+  .btn-primary {
+    @apply bg-primary text-on-primary shadow-xs hover:bg-primary-hover;
+  }
+  .btn-secondary {
+    @apply bg-surface text-ink shadow-xs hover:bg-sunken;
+  }
+  .btn-ghost {
+    @apply text-ink hover:bg-sunken;
+  }
+  .btn-danger {
+    @apply bg-danger-soft text-danger shadow-[inset_0_0_0_1px_currentColor] hover:bg-danger hover:text-paper;
+  }
+  .btn-sm {
+    @apply min-h-10 px-3;
+  }
+  .btn-lg {
+    @apply min-h-12 px-5 text-base;
+  }
+  .btn-icon {
+    @apply size-11 px-0;
+  }
+
+  /* Spinner for a button or a status that is waiting */
+  .spinner {
+    @apply inline-block size-4 animate-spin rounded-full border-2 border-current border-r-transparent;
+  }
+
+  /* Links inside text: underlined, the line darkens on hover */
+  .link {
+    @apply underline decoration-line-strong decoration-1 underline-offset-[3px] hover:decoration-ink;
+    transition: text-decoration-color var(--dur-fast) var(--ease-out);
+  }
+  .nav-link {
+    @apply rounded-sm text-sm text-muted hover:text-ink;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  /* Form fields: label above, hint or error below. The error replaces the hint. */
+  .field {
+    @apply grid gap-1.5;
+  }
+  .label {
+    @apply text-sm font-medium text-ink;
+  }
+  .hint {
+    @apply text-xs text-faint;
+  }
+  .field-error {
+    @apply flex items-start gap-1.5 text-xs font-medium text-danger;
+  }
+  .input {
+    @apply min-h-11 w-full rounded-md bg-surface px-3.5 text-base text-ink placeholder:text-faint;
+    box-shadow: inset 0 0 0 1px var(--color-line-strong);
+    transition: box-shadow var(--dur-fast) var(--ease-out);
+  }
+  .input:hover {
+    box-shadow: inset 0 0 0 1px var(--color-faint);
+  }
+  .input:focus {
+    outline: none;
+    box-shadow:
+      inset 0 0 0 1.5px var(--color-focus),
+      0 0 0 4px var(--color-tint);
+  }
+  .input[aria-invalid="true"] {
+    box-shadow: inset 0 0 0 1.5px var(--color-danger);
+  }
+  .input:disabled {
+    @apply cursor-not-allowed bg-sunken text-faint;
+  }
+  .input-wrap {
+    @apply relative;
+  }
+  .input-wrap > .input {
+    @apply pr-12;
+  }
+  .input-wrap > .input-action {
+    @apply absolute inset-y-0 right-0 inline-flex w-11 cursor-pointer items-center justify-center rounded-r-md text-faint hover:text-ink;
+  }
+  .checkbox {
+    @apply size-4.5 cursor-pointer rounded-xs;
+    accent-color: var(--color-primary);
+  }
+
+  /* Switch: a checkbox styled as a toggle (role="switch" on the input) */
+  .switch {
+    @apply relative inline-flex h-6 w-10 shrink-0 cursor-pointer appearance-none rounded-full bg-line-strong;
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+  .switch::after {
+    @apply absolute top-0.5 left-0.5 size-5 rounded-full bg-surface shadow-xs;
+    content: "";
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .switch:checked {
+    @apply bg-primary;
+  }
+  .switch:checked::after {
+    transform: translateX(1rem);
+  }
+
+  /* Surfaces */
+  .card {
+    @apply rounded-lg bg-surface shadow-sm;
+  }
+  .panel {
+    @apply rounded-xl bg-surface shadow-md;
+  }
+  .well {
+    @apply rounded-lg bg-sunken;
+  }
+
+  /* Badges: document status, sharing, version */
+  .badge {
+    @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap;
+  }
+  .badge-neutral {
+    @apply bg-sunken text-muted shadow-ring;
+  }
+  .badge-queued {
+    @apply bg-sunken text-muted;
+  }
+  .badge-processing {
+    @apply bg-info-soft text-info;
+  }
+  .badge-ready {
+    @apply bg-success-soft text-success;
+  }
+  .badge-failed {
+    @apply bg-danger-soft text-danger;
+  }
+  .badge-dot {
+    @apply size-1.5 rounded-full bg-current;
+  }
+  .badge-processing .badge-dot {
+    @apply animate-pulse-soft;
+  }
+
+  /* Source chip after a sentence (written answers, R2) and in passage footers */
+  .chip {
+    @apply inline-flex items-center gap-1 rounded-xs bg-sunken px-1.5 py-0.5 align-baseline text-xs font-medium text-muted shadow-ring;
+  }
+  a.chip,
+  button.chip {
+    @apply cursor-pointer hover:text-ink;
+  }
+
+  /* A passage: one matching clause, quoted from a document */
+  .passage {
+    @apply grid gap-3 rounded-lg bg-surface p-5 shadow-sm;
+  }
+  .passage-head {
+    @apply flex flex-wrap items-center gap-x-3 gap-y-1.5;
+  }
+  .passage-title {
+    @apply text-sm font-medium text-ink;
+  }
+  .passage-meta {
+    @apply text-xs text-faint tabular-nums;
+  }
+  .passage-quote {
+    @apply font-serif text-ink;
+    font-size: 1.0625rem;
+    line-height: 1.7;
+  }
+  .passage-foot {
+    @apply flex flex-wrap items-center gap-2 text-xs text-faint;
+  }
+
+  /* Tabs: the selected one gets an ink underline */
+  .tabs {
+    @apply flex gap-1 overflow-x-auto;
+    box-shadow: inset 0 -1px 0 var(--color-line);
+  }
+  .tab {
+    @apply relative min-h-11 cursor-pointer px-3 text-sm font-medium whitespace-nowrap text-muted hover:text-ink;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+  .tab[aria-selected="true"] {
+    @apply text-ink;
+    box-shadow: inset 0 -2px 0 var(--color-ink);
+  }
+
+  /* Messages in a page: what happened and what to do next */
+  .alert {
+    @apply flex items-start gap-3 rounded-lg p-4 text-sm;
+  }
+  .alert-info {
+    @apply bg-info-soft text-ink;
+  }
+  .alert-info > svg {
+    @apply text-info;
+  }
+  .alert-warning {
+    @apply bg-warning-soft text-ink;
+  }
+  .alert-warning > svg {
+    @apply text-warning;
+  }
+  .alert-danger {
+    @apply bg-danger-soft text-ink;
+  }
+  .alert-danger > svg {
+    @apply text-danger;
+  }
+  .alert-neutral {
+    @apply bg-sunken text-ink;
+  }
+  .alert-neutral > svg {
+    @apply text-muted;
+  }
+
+  /* Progress of a question: planning, searching. Done steps get a check, the current one pulses. */
+  .steps {
+    @apply flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-faint;
+  }
+  .step {
+    @apply inline-flex items-center gap-2;
+  }
+  .step[data-state="done"] {
+    @apply text-muted;
+  }
+  .step[data-state="current"] {
+    @apply text-ink;
+  }
+  .step-dot {
+    @apply inline-flex size-4 items-center justify-center rounded-full;
+    box-shadow: inset 0 0 0 1.5px currentColor;
+  }
+  .step[data-state="current"] .step-dot::after {
+    @apply size-1.5 animate-pulse-soft rounded-full bg-current;
+    content: "";
+  }
+
+  /* A number in a real sequence: How it works, the steps of a how-to answer */
+  .step-no {
+    @apply grid size-7 shrink-0 place-items-center rounded-full text-sm font-medium tabular-nums;
+    box-shadow: inset 0 0 0 1.5px var(--color-line-strong);
+  }
+
+  .skeleton {
+    @apply animate-pulse-soft rounded-sm bg-tint;
+  }
+
+  /* Small keyboard hint */
+  .kbd {
+    @apply inline-flex min-w-5 items-center justify-center rounded-xs bg-sunken px-1 text-xs text-muted shadow-ring;
+  }
+
+  /* Stroke icons from the sprite: <svg class="icon size-4"><use href="#i-file"/></svg> */
+  .icon {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .logo {
+    @apply inline-flex items-center gap-2 rounded-sm text-[1.0625rem] font-semibold tracking-[-0.01em] text-ink;
+  }
+
+  /* The question box: marketing page and the Ask screen */
+  .ask {
+    @apply flex items-center gap-2 rounded-xl bg-surface p-1.5 shadow-md;
+    transition: box-shadow var(--dur-base) var(--ease-out);
+  }
+  .ask:focus-within {
+    box-shadow:
+      0 0 0 1.5px var(--color-focus),
+      0 4px 10px -4px var(--sh-1),
+      0 18px 40px -12px var(--sh-3);
+  }
+  .ask-input {
+    @apply min-h-12 min-w-0 flex-1 bg-transparent px-3.5 text-lg text-ink placeholder:text-faint;
+    outline: none;
+  }
+  .ask-input:focus-visible {
+    outline: none; /* the whole box shows the focus ring */
+  }
+
+  /* Example question buttons under the box */
+  .suggest {
+    @apply inline-flex min-h-11 cursor-pointer items-center rounded-full bg-surface px-3.5 text-sm text-muted shadow-ring hover:text-ink md:min-h-9;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  /* The user's question at the top of a result */
+  .question {
+    @apply text-xl font-medium text-ink;
+  }
+  /* A group of passages: one side of a comparison, one condition, one period */
+  .group-title {
+    @apply text-sm font-medium text-ink;
+  }
+
+  /* "What changed" bars: one row per version */
+  .trend-row {
+    @apply grid grid-cols-[7.5rem_minmax(0,1fr)_4.5rem] items-center gap-3;
+  }
+  .trend-label {
+    @apply text-sm font-medium;
+  }
+  .trend-label > span {
+    @apply block text-xs font-normal text-faint;
+  }
+  .trend-track {
+    @apply h-2.5 overflow-hidden rounded-full bg-tint;
+  }
+  .trend-bar {
+    @apply block h-full rounded-full bg-ink;
+  }
+  .trend-value {
+    @apply text-right text-sm font-medium tabular-nums;
+  }
+
+  /* FAQ: native details/summary, so it works without script */
+  .faq {
+    @apply grid border-t border-line;
+  }
+  .faq details {
+    @apply border-b border-line;
+  }
+  .faq summary {
+    @apply flex min-h-14 cursor-pointer list-none items-center justify-between gap-6 py-4 text-lg font-medium;
+  }
+  .faq summary::-webkit-details-marker {
+    display: none;
+  }
+  .faq summary svg {
+    @apply text-faint;
+    transition: transform var(--dur-base) var(--ease-out);
+  }
+  .faq details[open] summary svg {
+    transform: rotate(180deg);
+  }
+  .faq details p {
+    @apply max-w-[40rem] pb-5 text-muted;
+  }
+}

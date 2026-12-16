@@ -1,0 +1,213 @@
+/* The logged-in app: top bar, phone tab bar, account menu, page parts (tables, drop zone, dialog, pager...).
+   In the Next.js app this is the layout of the (app) route group and its shared components. */
+
+@layer components {
+  /* Top bar. On phones the main links move to the tab bar at the bottom. */
+  .app-bar {
+    @apply sticky top-0 z-40 bg-paper;
+    box-shadow: 0 1px 0 var(--color-line);
+  }
+  .app-nav-link {
+    @apply relative inline-flex h-16 items-center gap-2 text-sm text-muted hover:text-ink;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+  .app-nav-link[aria-current="page"] {
+    @apply text-ink;
+    box-shadow: inset 0 -2px 0 var(--color-ink);
+  }
+  .tabbar {
+    @apply fixed inset-x-0 bottom-0 z-40 grid auto-cols-fr grid-flow-col bg-paper pb-[env(safe-area-inset-bottom)] md:hidden;
+    box-shadow: 0 -1px 0 var(--color-line);
+  }
+  .tabbar-link {
+    @apply flex min-h-15 flex-col items-center justify-center gap-1 text-xs text-muted;
+  }
+  .tabbar-link[aria-current="page"] {
+    @apply font-medium text-ink;
+  }
+  .app-main {
+    @apply pb-28 md:pb-20;
+  }
+
+  /* Account menu: a button with the user's initial, a small panel under it */
+  .avatar {
+    @apply grid size-8 shrink-0 place-items-center rounded-full bg-tint text-sm font-medium text-ink;
+  }
+  .menu {
+    @apply absolute top-full right-0 z-50 mt-2 w-64 rounded-lg bg-surface p-1.5 shadow-lg;
+  }
+  .menu-item {
+    @apply flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-md px-3 text-left text-sm text-ink hover:bg-sunken;
+  }
+
+  /* Page heading row: title on the left, the page's main action on the right */
+  .page-head {
+    @apply flex flex-wrap items-end justify-between gap-4;
+  }
+  .breadcrumb {
+    @apply flex flex-wrap items-center gap-1.5 text-sm text-muted;
+  }
+  .breadcrumb a {
+    @apply rounded-sm hover:text-ink;
+  }
+
+  /* Tables: a list on phones (cells stack), a table from md up */
+  .table {
+    @apply w-full text-sm;
+  }
+  .table th {
+    @apply border-b border-line pb-2.5 text-left text-xs font-medium text-faint;
+  }
+  .table td {
+    @apply border-b border-line py-3.5 pr-4 align-middle;
+  }
+  .table tbody tr {
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+  .table tbody tr:hover {
+    @apply bg-sunken;
+  }
+  .table td:first-child,
+  .table th:first-child {
+    @apply pl-3;
+  }
+  /* The row's link covers the whole row, so any part of it opens the document */
+  .row-link::after {
+    @apply absolute inset-0;
+    content: "";
+  }
+
+  /* Documents list: two lines on phones, columns from md up. The header row uses the same columns. */
+  .doc-row {
+    @apply relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 border-b border-line px-3 py-4 md:grid-cols-[minmax(0,1fr)_7.5rem_5.5rem_9rem_8rem];
+  }
+  li.doc-row {
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+  li.doc-row:hover {
+    @apply bg-sunken;
+  }
+  .doc-row-head {
+    @apply hidden pt-0 pb-2.5 text-xs font-medium text-faint md:grid;
+  }
+
+  /* Dropping a file */
+  .dropzone {
+    @apply grid cursor-pointer place-items-center gap-3 rounded-xl border-[1.5px] border-dashed border-line-strong bg-surface px-6 py-12 text-center;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
+  }
+  .dropzone:hover,
+  .dropzone[data-dragging] {
+    @apply border-ink bg-tint;
+  }
+  .dropzone:focus-within {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  /* A file picked for upload */
+  .file-row {
+    @apply flex items-center gap-3 rounded-lg bg-surface p-3.5 shadow-sm;
+  }
+  .file-icon {
+    @apply grid size-10 shrink-0 place-items-center rounded-md bg-sunken text-muted;
+  }
+
+  /* Upload progress */
+  .progress {
+    @apply h-1.5 overflow-hidden rounded-full bg-tint;
+  }
+  .progress > span {
+    @apply block h-full rounded-full bg-ink;
+    transition: width var(--dur-base) var(--ease-out);
+  }
+
+  /* Versions of a document: newest first, joined by a line */
+  .versions {
+    @apply grid;
+  }
+  .version {
+    @apply relative grid gap-1 pb-8 pl-8;
+  }
+  .version::before {
+    @apply absolute top-2 bottom-0 left-[0.4375rem] w-px bg-line;
+    content: "";
+  }
+  .version:last-child::before {
+    display: none;
+  }
+  .version-dot {
+    @apply absolute top-1.5 left-0 size-3.75 rounded-full bg-paper;
+    box-shadow: inset 0 0 0 1.5px var(--color-line-strong);
+  }
+  .version[data-current] .version-dot {
+    @apply bg-ink;
+    box-shadow: none;
+  }
+
+  /* Label and value pairs */
+  .facts {
+    @apply grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2.5 text-sm;
+  }
+  .facts dt {
+    @apply text-faint;
+  }
+
+  /* Previous / Next. The API gives no total count, so there are no page numbers. */
+  .pager {
+    @apply flex items-center justify-between gap-4 text-sm text-muted;
+  }
+
+  .empty {
+    @apply grid justify-items-center gap-3 rounded-xl bg-sunken px-6 py-14 text-center;
+  }
+
+  .dialog {
+    @apply m-auto w-[calc(100%-2rem)] max-w-[28rem] rounded-xl bg-surface p-6 text-ink shadow-lg;
+  }
+  .dialog::backdrop {
+    background: color-mix(in oklab, var(--raw-n-950) 45%, transparent);
+  }
+
+  .toast {
+    @apply fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-lg bg-primary px-4 py-3 text-sm text-on-primary shadow-lg md:bottom-6;
+  }
+
+  /* Ask: the date the rules are read on */
+  .asof-field {
+    @apply inline-flex min-h-10 items-center gap-2 rounded-full bg-surface pr-1.5 pl-3 text-sm text-muted shadow-ring;
+  }
+  .asof-field input {
+    @apply min-h-9 bg-transparent text-ink;
+    outline: none;
+  }
+  .asof-field:focus-within {
+    box-shadow: 0 0 0 1.5px var(--color-focus);
+  }
+
+  /* Ask: "what changed" groups on a line, oldest first */
+  .period {
+    @apply relative grid gap-3 pb-8 pl-7;
+  }
+  .period::before {
+    @apply absolute top-2 bottom-0 left-[0.3125rem] w-px bg-line;
+    content: "";
+  }
+  .period:last-child::before {
+    display: none;
+  }
+  .period-dot {
+    @apply absolute top-1.5 left-0 size-2.75 rounded-full bg-ink;
+  }
+
+  /* Prototype only: links to each state of a page. Not part of the design. */
+  .proto-states {
+    @apply mt-16 flex flex-wrap items-center gap-2 rounded-lg p-3 text-xs text-faint;
+    box-shadow: inset 0 0 0 1px var(--color-line);
+  }
+  .proto-states a {
+    @apply rounded-full px-2.5 py-1 text-muted shadow-ring hover:text-ink;
+  }
+}

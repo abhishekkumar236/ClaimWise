@@ -10,6 +10,7 @@ managed with uv.
 ## How it fits together
 
 ```
+                                    ┌─► web (Next.js): the website and app pages
  browser ──► gateway (nginx, :8080) ──► api × N ──► PostgreSQL ◄── worker × N ──► OpenRouter (embeddings)
                                           │          users, login    │    └─────► Qdrant (chunks + vectors)
                                           │          sessions,       │
@@ -24,7 +25,8 @@ managed with uv.
    the `documents` table.
 2. A **worker** claims the row, reads the file, splits it into chunks, embeds them through OpenRouter and saves them
    in Qdrant. Then it marks the row `ready`, or `failed` with a reason.
-3. The **gateway** (nginx) is the single entry point and spreads requests over all API copies.
+3. The **gateway** (nginx) is the single entry point. It sends `/api/`, `/docs` and `/health` to the API, spreading
+   requests over all API copies, and every other address to the **web app** (Next.js, `web/`).
 4. On **`POST /ask`** the API checks the question, asks the chat model for a search plan, searches Qdrant and streams
    the passages it found (section 6).
 
@@ -76,7 +78,7 @@ All commands run from the project folder.
 | Make a user an admin | `docker compose exec api claimwise-admin promote <username>` |
 | Make an admin a normal user | `docker compose exec api claimwise-admin demote <username>` |
 
-The API is at **http://localhost:8080/api/v1**, the interactive docs at **http://localhost:8080/docs**, and a health
+The website and app are at **http://localhost:8080**, the API at **http://localhost:8080/api/v1**, the interactive docs at **http://localhost:8080/docs**, and a health
 check at http://localhost:8080/health.
 
 What happens on `up`:

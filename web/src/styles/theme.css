@@ -1,0 +1,200 @@
+/*
+  ClaimWise design tokens (D43). Three layers:
+    1. Raw values (--raw-*, below): the palette. Never used in markup.
+    2. Names by purpose (@theme): what markup uses, e.g. bg-paper text-ink border-line shadow-md rounded-lg.
+    3. Component classes (components.css): btn, field, card, chip, badge, passage.
+
+  Light and dark: every purpose name holds both values in light-dark(). The browser picks one from
+  `color-scheme` (base.css): data-theme="light" | "dark" on <html> forces it, no attribute follows the device.
+  A part of a page can flip on its own with the scheme-dark / scheme-light utilities.
+
+  Tailwind's default colours, radii and shadows are switched off (`initial`), so only these exist:
+  bg-blue-500 doesn't compile, and every screen uses the same names.
+*/
+
+:root {
+  /* Paper to ink */
+  --raw-white: #ffffff;
+  --raw-n-50: #f7f7f6;
+  --raw-n-100: #efefed;
+  --raw-n-200: #e4e4e1;
+  --raw-n-300: #d0d0cc;
+  --raw-n-500: #6b6f76; /* 5.0:1 on white: the lightest grey allowed for text */
+  --raw-n-600: #52565d;
+  --raw-n-800: #26282d;
+  --raw-n-950: #15171c;
+
+  /* Night */
+  --raw-night-950: #111214;
+  --raw-night-900: #17181b;
+  --raw-night-850: #1c1d21;
+  --raw-night-700: #2c2e33;
+  --raw-night-600: #3b3e44;
+  --raw-night-400: #8c9097; /* 5.6:1 on night-950 */
+  --raw-night-300: #aeb2b8;
+  --raw-night-50: #ececea;
+
+  /* The highlighter: marks the words that matched a question, nothing else */
+  --raw-marker-200: #fff2ad;
+  --raw-marker-300: #ffe45c;
+  --raw-marker-400: #e6cb45;
+  --raw-marker-night-soft: #3b3511;
+
+  /* States */
+  --raw-green-700: #17704a;
+  --raw-green-50: #e6f3ec;
+  --raw-green-300: #6fd3a0;
+  --raw-green-night: #10301f;
+  --raw-blue-700: #2457c5;
+  --raw-blue-50: #e8eefb;
+  --raw-blue-300: #93b2ff;
+  --raw-blue-night: #152342;
+  --raw-red-700: #b3262b;
+  --raw-red-50: #fbe9e9;
+  --raw-red-300: #ff9590;
+  --raw-red-night: #3a1517;
+  --raw-amber-800: #855000;
+  --raw-amber-50: #fcf1d9;
+  --raw-amber-300: #f2c46e;
+  --raw-amber-night: #33260c;
+
+  /* Shadow colours (used by the shadow names below) */
+  --sh-ring: light-dark(rgb(21 23 28 / 0.08), rgb(255 255 255 / 0.08));
+  --sh-1: light-dark(rgb(21 23 28 / 0.05), rgb(0 0 0 / 0.4));
+  --sh-2: light-dark(rgb(21 23 28 / 0.09), rgb(0 0 0 / 0.5));
+  --sh-3: light-dark(rgb(21 23 28 / 0.16), rgb(0 0 0 / 0.65));
+
+  /* Motion */
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-slow: 360ms;
+}
+
+@theme {
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+
+  /* Surfaces */
+  --color-paper: light-dark(var(--raw-white), var(--raw-night-950)); /* the page */
+  --color-surface: light-dark(var(--raw-white), var(--raw-night-900)); /* cards, panels, inputs */
+  --color-sunken: light-dark(var(--raw-n-50), var(--raw-night-850)); /* wells, hover, quiet bands */
+  --color-tint: light-dark(var(--raw-n-100), var(--raw-night-700)); /* selected rows, skeletons */
+
+  /* Text */
+  --color-ink: light-dark(var(--raw-n-950), var(--raw-night-50)); /* body and headings */
+  --color-muted: light-dark(var(--raw-n-600), var(--raw-night-300)); /* secondary text */
+  --color-faint: light-dark(var(--raw-n-500), var(--raw-night-400)); /* hints, placeholders, meta */
+
+  /* Lines */
+  --color-line: light-dark(var(--raw-n-200), var(--raw-night-700));
+  --color-line-strong: light-dark(var(--raw-n-300), var(--raw-night-600));
+
+  /* Actions */
+  --color-primary: light-dark(var(--raw-n-950), var(--raw-night-50));
+  --color-primary-hover: light-dark(var(--raw-n-800), var(--raw-white));
+  --color-on-primary: light-dark(var(--raw-white), var(--raw-night-950));
+  --color-focus: light-dark(var(--raw-n-950), var(--raw-night-50));
+
+  /* Highlighter */
+  --color-marker: light-dark(var(--raw-marker-300), var(--raw-marker-400));
+  --color-marker-soft: light-dark(var(--raw-marker-200), var(--raw-marker-night-soft));
+  --color-on-marker: light-dark(var(--raw-n-950), var(--raw-night-950));
+
+  /* States: text colour + soft background */
+  --color-success: light-dark(var(--raw-green-700), var(--raw-green-300));
+  --color-success-soft: light-dark(var(--raw-green-50), var(--raw-green-night));
+  --color-info: light-dark(var(--raw-blue-700), var(--raw-blue-300));
+  --color-info-soft: light-dark(var(--raw-blue-50), var(--raw-blue-night));
+  --color-danger: light-dark(var(--raw-red-700), var(--raw-red-300));
+  --color-danger-soft: light-dark(var(--raw-red-50), var(--raw-red-night));
+  --color-warning: light-dark(var(--raw-amber-800), var(--raw-amber-300));
+  --color-warning-soft: light-dark(var(--raw-amber-50), var(--raw-amber-night));
+
+  /* Type. Sans = ClaimWise speaking. Serif = a quote from a document. Devanagari follows each.
+     The --font-plex-* names are set on <html> by next/font (src/app/fonts.ts), which serves the files itself. */
+  --font-sans: var(--font-plex-sans), var(--font-plex-sans-devanagari), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --font-serif: var(--font-plex-serif), var(--font-noto-serif-devanagari), Georgia, "Times New Roman", serif;
+
+  /* Scale (px): 13 14 16 18 21 24 30 36 48 60, plus a fluid display size for the marketing hero */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem;
+  --text-base--line-height: 1.6;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.55;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.4;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 1.3;
+  --text-2xl--letter-spacing: -0.01em;
+  --text-3xl: 1.875rem;
+  --text-3xl--line-height: 1.2;
+  --text-3xl--letter-spacing: -0.015em;
+  --text-4xl: 2.25rem;
+  --text-4xl--line-height: 1.12;
+  --text-4xl--letter-spacing: -0.02em;
+  --text-5xl: 3rem;
+  --text-5xl--line-height: 1.06;
+  --text-5xl--letter-spacing: -0.025em;
+  --text-6xl: 3.75rem;
+  --text-6xl--line-height: 1.03;
+  --text-6xl--letter-spacing: -0.03em;
+  --text-display: clamp(2.375rem, 1.45rem + 3.3vw, 3.875rem); /* 38px on a phone, 62px on a wide screen */
+  --text-display--line-height: 1.04;
+  --text-display--letter-spacing: -0.03em;
+
+  /* Corners follow importance: small parts get small corners, big surfaces bigger ones */
+  --radius-xs: 4px; /* marks, chips */
+  --radius-sm: 6px; /* badges, small buttons */
+  --radius-md: 8px; /* buttons, inputs */
+  --radius-lg: 12px; /* cards */
+  --radius-xl: 16px; /* panels, dialogs, the ask box */
+  --radius-2xl: 24px; /* large feature surfaces */
+  --radius-full: 9999px;
+
+  /* Shadows: a 1px ring for the edge, then soft layers for height */
+  --shadow-ring: 0 0 0 1px var(--sh-ring);
+  --shadow-xs: 0 0 0 1px var(--sh-ring), 0 1px 2px var(--sh-1);
+  --shadow-sm: 0 0 0 1px var(--sh-ring), 0 1px 2px var(--sh-1), 0 3px 8px -3px var(--sh-2);
+  --shadow-md: 0 0 0 1px var(--sh-ring), 0 2px 4px -1px var(--sh-1), 0 10px 24px -8px var(--sh-2);
+  --shadow-lg: 0 0 0 1px var(--sh-ring), 0 4px 10px -4px var(--sh-1), 0 18px 40px -12px var(--sh-3);
+  --shadow-lift: 0 0 0 1px var(--sh-ring), 0 18px 36px -18px var(--sh-2), 0 36px 72px -30px var(--sh-3);
+
+  /* Motion: quick out, no bounce */
+  --ease-out: cubic-bezier(0.22, 0.8, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --animate-marker: marker-sweep 820ms var(--ease-out) both;
+  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  --animate-spin: spin 0.8s linear infinite;
+  --animate-enter: enter var(--dur-base) var(--ease-out) both;
+
+  @keyframes marker-sweep {
+    from {
+      background-size: 0% 100%;
+    }
+    to {
+      background-size: 100% 100%;
+    }
+  }
+  @keyframes pulse-soft {
+    50% {
+      opacity: 0.4;
+    }
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes enter {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}

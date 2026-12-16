@@ -1,0 +1,51 @@
+/* Custom utilities. Like Tailwind's own, they take variants: md:wrap, hover:marker, motion-safe:marker-sweep. */
+
+/* Page width with side gutters; every section's content sits in one of these */
+@utility wrap {
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding-inline: max(1rem, 4vw);
+}
+
+/* Highlighter on any inline text (the same look as <mark>) */
+@utility marker {
+  color: var(--color-on-marker);
+  background-image: linear-gradient(var(--color-marker), var(--color-marker));
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  border-radius: 0.2em 0.35em 0.25em 0.3em;
+  padding: 0.02em 0.16em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The highlighter drawn left to right once. Set the start with style="--delay: 600ms". */
+@utility marker-sweep {
+  animation: var(--animate-marker);
+  animation-delay: var(--delay, 400ms);
+}
+
+/* Flip a part of the page to the other scheme: every colour name inside follows */
+@utility scheme-dark {
+  color-scheme: dark;
+}
+@utility scheme-light {
+  color-scheme: light;
+}
+
+/* The grey small print around a matching clause */
+@utility fine-print {
+  font-family: var(--font-serif);
+  color: var(--color-faint);
+  font-size: 0.9375rem;
+  line-height: 1.75;
+}
+
+/* Hide the scrollbar of a horizontal scroller (it stays scrollable by touch, wheel and keys) */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
