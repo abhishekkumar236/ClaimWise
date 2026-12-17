@@ -41,7 +41,10 @@ export function CursorRing() {
     const follow = () => {
       cx += (x - cx) * 0.22;
       cy += (y - cy) * 0.22;
-      element.style.transform = `translate3d(${cx}px, ${cy}px, 0)`;
+      // The `translate` property, not `transform`: CSS applies `translate` after the hover `scale` (1.6), so the ring
+      // grows around its own centre. With `transform`, the scale also stretched the position: at x=1000 the ring sat
+      // at x=1600, hundreds of pixels from the mouse.
+      element.style.translate = `${cx}px ${cy}px`;
       frame = requestAnimationFrame(follow);
     };
     addEventListener("pointermove", onMove, { passive: true });

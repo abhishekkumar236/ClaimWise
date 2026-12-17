@@ -297,6 +297,30 @@ async def test_missing_unknown_and_expired_refresh_tokens_are_401(
     assert (await browser.post("/auth/refresh")).status_code == 401
 
 
+async def test_a_failed_refresh_deletes_the_login_cookies(
+    browser: httpx.AsyncClient, open_browser: OpenBrowser
+) -> None:
+    """D51: a stale csrf_token cookie must not outlive its session, or the web app would keep sending /login to the
+    app and the app back to /login. Covers an ended session and a browser that kept only a csrf_token cookie."""
+    stolen = browser.cookies["refresh_token"]
+    await browser.post("/auth/refresh")
+    await send_raw(open_browser, "/auth/refresh", {"refresh_token": stolen})  # reuse ends the browser's session
+
+    ended = await browser.post("/auth/refresh")
+    assert ended.status_code == 401
+    deleted = set_cookies(ended)
+    assert set(deleted) == {"access_token", "refresh_token", "csrf_token"}
+    assert all("Max-Age=0" in header for header in deleted.values())
+    assert "csrf_token" not in browser.cookies and "refresh_token" not in browser.cookies
+
+    leftover = await open_browser()  # only the readable cookie is left, e.g. the refresh cookie expired first
+    response = await leftover.post(
+        "/auth/refresh", headers={"Cookie": "csrf_token=old", "X-CSRF-Token": "old"}
+    )
+    assert response.status_code == 401 and response.json()["detail"]["code"] == "invalid_refresh_token"
+    assert "Max-Age=0" in set_cookies(response)["csrf_token"]
+
+
 async def test_the_database_stores_only_a_hash_of_the_refresh_token(
     browser: httpx.AsyncClient, database: Database
 ) -> None:

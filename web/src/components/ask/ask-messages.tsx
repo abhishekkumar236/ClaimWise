@@ -41,17 +41,35 @@ export function messageHeading(kind: MessageKind): string {
   return KINDS[kind]?.heading ?? KINDS.out_of_scope.heading;
 }
 
-export function ReplyMessage({ kind, text, onAsk }: { kind: MessageKind; text: string; onAsk: (question: string) => void }) {
+interface ReplyMessageProps {
+  kind: MessageKind;
+  text: string;
+  onAsk: (question: string) => void;
+  onUpload?: () => void; // the question box's paperclip (D52); without it, a link to the upload page
+}
+
+export function ReplyMessage({ kind, text, onAsk, onUpload }: ReplyMessageProps) {
   const look = KINDS[kind] ?? KINDS.out_of_scope;
   if (kind === "not_found") {
+    const label = (
+      <>
+        <Upload className="icon size-4" aria-hidden="true" />
+        Upload a document
+      </>
+    );
     return (
       <Message
         {...look}
         actions={
-          <Link className="btn btn-secondary btn-sm" href="/documents/new">
-            <Upload className="icon size-4" aria-hidden="true" />
-            Upload a document
-          </Link>
+          onUpload ? (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onUpload}>
+              {label}
+            </button>
+          ) : (
+            <Link className="btn btn-secondary btn-sm" href="/documents/new">
+              {label}
+            </Link>
+          )
         }
       >
         {text} Try other words, check the date the rules are read on, or upload the document this is about.

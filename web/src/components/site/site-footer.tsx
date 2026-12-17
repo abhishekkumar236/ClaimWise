@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SessionSwitch } from "@/components/site/session-switch";
 import { Logo } from "@/components/ui/logo";
 
 export function SiteFooter() {
@@ -18,8 +19,20 @@ export function SiteFooter() {
         </nav>
         <nav aria-label="Account" className="footer-col">
           <p>Account</p>
-          <Link href="/login">Log in</Link>
-          <Link href="/signup">Create account</Link>
+          <SessionSwitch
+            loggedIn={
+              <>
+                <Link href="/ask">Open ClaimWise</Link>
+                <Link href="/account">Account settings</Link>
+              </>
+            }
+            loggedOut={
+              <>
+                <Link href="/login">Log in</Link>
+                <Link href="/signup">Create account</Link>
+              </>
+            }
+          />
         </nav>
         <nav aria-label="Legal" className="footer-col">
           <p>Legal</p>

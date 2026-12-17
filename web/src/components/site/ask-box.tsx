@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useRef } from "react";
+import { useSessionHint } from "@/hooks/use-session-hint";
 import { pendingQuestion } from "@/lib/pending-question";
 
 const EXAMPLES = [
@@ -17,9 +18,11 @@ interface AskBoxProps {
   examples?: boolean;
 }
 
-/** The marketing page's question box (D42): the question waits in this tab, then signup, then Ask asks it. */
+/** The marketing page's question box (D42): the question waits in this tab, then signup, then Ask asks it.
+ *  Already logged in (D51): straight to Ask, which asks it. */
 export function AskBox({ id, placeholder, className = "", examples = false }: AskBoxProps) {
   const router = useRouter();
+  const session = useSessionHint();
   const input = useRef<HTMLInputElement>(null);
 
   const submit = (event: React.FormEvent) => {
@@ -30,7 +33,7 @@ export function AskBox({ id, placeholder, className = "", examples = false }: As
       return;
     }
     pendingQuestion.save(question);
-    router.push("/signup");
+    router.push(session ? "/ask" : "/signup");
   };
 
   const fill = (text: string) => {

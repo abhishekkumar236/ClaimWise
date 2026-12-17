@@ -40,9 +40,12 @@ takes the site's public address as a build argument: set `WEB_SITE_URL` for a re
 3. `ApiClient` (`src/lib/api/client.ts`) copies `csrf_token` into the `X-CSRF-Token` header on every change
    (POST, PATCH, DELETE).
 4. On a 401 it calls `/auth/refresh` once (one refresh at a time, even across tabs), then repeats the request.
-5. If the refresh fails too, the session has ended: the app frame opens `/login?next=<this page>` with a full page load,
-   so nothing of the old session stays in memory (D45).
-6. Errors arrive as `{"detail": {"code", "message"}}` and become an `ApiError` with that `code`. Screens choose their
+5. If the refresh fails with a 401, the session has ended: the API deletes the login cookies, and the app frame opens
+   `/login?next=<this page>` with a full page load, so nothing of the old session stays in memory (D45). A refresh that
+   gets no answer or a 5xx is not a logout: it is shown as "can't be reached" (D51).
+6. Logged in already? `proxy.ts` sends `/login` and `/signup` into the app, and the marketing page shows "Open
+   ClaimWise" instead of Log in / Create account (D51).
+7. Errors arrive as `{"detail": {"code", "message"}}` and become an `ApiError` with that `code`. Screens choose their
    words by `code`, never by status number alone.
 
 **Tech note:** in Docker nginx does step 2 and the rewrite is never reached (D38, D50). Compression is switched off in
@@ -61,8 +64,15 @@ pages instead (`docker/nginx.conf`, with `text/event-stream` left out).
 5. The plan's `intent` picks the layout: look up, how to, can I…?, compare, what changed (`result-layouts.tsx`).
 6. Too many questions → 429 with `Retry-After`: the screen counts down and blocks asking until then.
 
+**The screen works like a chat (D52):** the question box (`composer.tsx`) stays at the bottom, above the phone tab bar.
+Each finished question moves up into a thread, newest at the bottom, and a new question scrolls to the top of the
+screen so its clauses fill the space under it. The thread lives in the page only: a reload starts fresh. Enter asks,
+Shift+Enter starts a new line (not while a Hindi or other input method is composing a word). The paperclip opens the
+file picker, then a dialog (`composer-upload.tsx`) with the title and "In force from" filled in; after the upload a
+chip in the box polls the document until it is ready.
+
 A question typed on the marketing page waits in this browser tab only (`sessionStorage`, D42) and is asked right after
-signup or login.
+signup or login, or straight away when already logged in (D51).
 
 ## Folders
 
@@ -83,7 +93,8 @@ src/
     api/               ApiClient, one class per API area (AuthApi, UsersApi, DocumentsApi, AskApi), types
     ask/               stream parser, ask state, word marking
     format.ts files.ts validation.ts   dates in India time, upload checks, form rules
-  proxy.ts             app pages without a session cookie go to /login?next=… (D45)
+  proxy.ts             app pages without a session cookie go to /login?next=… (D45); /login and /signup with one go
+                       into the app (D51)
   styles/              the design system (D43); app.css imports the rest
 ```
 
@@ -118,10 +129,11 @@ The stylesheet came unchanged from the design prototype; `src/styles/` is now th
 
 ## What is tested
 
-- **Vitest (42 tests):** the stream parser (messages split anywhere, `\r\n`, keep-alive comments, multi-line data,
+- **Vitest (43 tests):** the stream parser (messages split anywhere, `\r\n`, keep-alive comments, multi-line data,
   unknown events skipped), word marking, the ask state (a stream from start to done, messages and errors, the 429
   block, a new question), the API client (CSRF header, refresh and repeat, requests failing together share one refresh,
-  a wrong password doesn't refresh, error shapes, network failure vs cancel), dates (including the `effective_to`
+  a wrong password doesn't refresh, a refresh the API can't answer isn't a logout, error shapes, network failure vs
+  cancel), dates (including the `effective_to`
   rule), file checks, form rules and the safe `next` address.
 - **In a real browser** (Chromium, against the running API, 2026-12-16): every page in light and dark at 390 and
   1440 px; links; signup with a carried question; the stream arriving event by event; refresh after an expired access

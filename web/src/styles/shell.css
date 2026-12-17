@@ -175,16 +175,56 @@
     @apply fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2.5 rounded-lg bg-primary px-4 py-3 text-sm text-on-primary shadow-lg md:bottom-6;
   }
 
-  /* Ask: the date the rules are read on */
-  .asof-field {
-    @apply inline-flex min-h-10 items-center gap-2 rounded-full bg-surface pr-1.5 pl-3 text-sm text-muted shadow-ring;
+  /* Ask (D52): a column at least as tall as the screen under the top bar. The thread grows above the question box,
+     which stays at the bottom (above the tab bar on phones). The box is the page's end, so .app-main's bottom space
+     goes. */
+  .app-main:has(> .ask-page) {
+    @apply pb-0;
   }
-  .asof-field input {
-    @apply min-h-9 bg-transparent text-ink;
+  .ask-page {
+    @apply flex min-h-[calc(100dvh-4rem)] flex-col pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0;
+  }
+  .composer {
+    @apply sticky bottom-[calc(3.75rem+env(safe-area-inset-bottom))] z-30 mt-auto pt-8 pb-3 md:bottom-0 md:pb-5;
+    /* the thread fades out under the box instead of being cut by its edge */
+    background: linear-gradient(to bottom, transparent, var(--color-paper) 2rem);
+  }
+  .composer-box {
+    @apply grid gap-1 rounded-xl bg-surface p-2 shadow-md;
+    transition: box-shadow var(--dur-base) var(--ease-out);
+  }
+  .composer-box:focus-within {
+    box-shadow:
+      0 0 0 1.5px var(--color-focus),
+      0 4px 10px -4px var(--sh-1),
+      0 18px 40px -12px var(--sh-3);
+  }
+  .composer-input {
+    @apply max-h-48 min-h-12 w-full resize-none bg-transparent px-2.5 py-2.5 text-base text-ink placeholder:text-faint md:text-lg;
+    field-sizing: content; /* grows with the text up to max-h; a browser without it keeps one line and scrolls */
     outline: none;
   }
-  .asof-field:focus-within {
+  .composer-input:focus-visible {
+    outline: none; /* the whole box shows the focus ring */
+  }
+  /* The date the rules are read on */
+  .composer-date {
+    @apply inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-sm text-muted hover:bg-sunken;
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+  .composer-date input {
+    @apply min-h-9 cursor-pointer bg-transparent text-ink;
+    outline: none;
+  }
+  .composer-date:focus-within {
     box-shadow: 0 0 0 1.5px var(--color-focus);
+  }
+  /* A document uploaded from the box, until it is ready */
+  .upload-chip {
+    @apply inline-flex min-h-9 max-w-full items-center gap-2 rounded-lg bg-sunken py-1 pr-1 pl-2.5 text-sm;
+  }
+  .upload-chip-close {
+    @apply grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted hover:bg-tint hover:text-ink;
   }
 
   /* Ask: "what changed" groups on a line, oldest first */

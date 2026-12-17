@@ -3,6 +3,7 @@
 import { Menu, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { SessionSwitch } from "@/components/site/session-switch";
 import { Logo } from "@/components/ui/logo";
 
 const SECTIONS = [
@@ -12,7 +13,8 @@ const SECTIONS = [
   { href: "#faq", label: "FAQ" },
 ];
 
-/** The marketing page's header: a line under it once the page scrolls, and a menu on phones. */
+/** The marketing page's header: a line under it once the page scrolls, and a menu on phones. A logged-in visitor
+ *  gets "Open ClaimWise" instead of Log in / Create account (D51). */
 export function SiteHeader() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
@@ -54,12 +56,23 @@ export function SiteHeader() {
           ))}
         </nav>
         <div className="ml-auto hidden items-center gap-2 md:flex">
-          <Link className="btn btn-ghost btn-sm" href="/login">
-            Log in
-          </Link>
-          <Link className="btn btn-primary btn-sm" href="/signup">
-            Create account
-          </Link>
+          <SessionSwitch
+            loggedIn={
+              <Link className="btn btn-primary btn-sm" href="/ask">
+                Open ClaimWise
+              </Link>
+            }
+            loggedOut={
+              <>
+                <Link className="btn btn-ghost btn-sm" href="/login">
+                  Log in
+                </Link>
+                <Link className="btn btn-primary btn-sm" href="/signup">
+                  Create account
+                </Link>
+              </>
+            }
+          />
         </div>
         <button
           id="menu-button"
@@ -80,14 +93,25 @@ export function SiteHeader() {
               {section.label}
             </a>
           ))}
-          <div className="mt-3 grid grid-cols-2 gap-2 pb-2">
-            <Link className="btn btn-secondary" href="/login">
-              Log in
-            </Link>
-            <Link className="btn btn-primary" href="/signup">
-              Create account
-            </Link>
-          </div>
+          <SessionSwitch
+            loggedIn={
+              <div className="mt-3 grid pb-2">
+                <Link className="btn btn-primary" href="/ask">
+                  Open ClaimWise
+                </Link>
+              </div>
+            }
+            loggedOut={
+              <div className="mt-3 grid grid-cols-2 gap-2 pb-2">
+                <Link className="btn btn-secondary" href="/login">
+                  Log in
+                </Link>
+                <Link className="btn btn-primary" href="/signup">
+                  Create account
+                </Link>
+              </div>
+            }
+          />
         </nav>
       </div>
     </header>

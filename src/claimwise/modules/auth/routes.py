@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Cookie, HTTPException, Response, status
+from fastapi.responses import JSONResponse
 
 from claimwise.core.api import API_PREFIX
 from claimwise.modules.auth.cookies import REFRESH_COOKIE
@@ -58,19 +59,24 @@ async def login(body: LoginRequest, auth: AuthServiceDep, cookies: AuthCookiesDe
     return UserResponse.model_validate(user)
 
 
-@router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/refresh", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def refresh(
     auth: AuthServiceDep, cookies: AuthCookiesDep, response: Response, refresh_token: RefreshCookie = None
-) -> None:
+) -> JSONResponse | None:
     """Swaps the refresh_token cookie for new cookies. The old refresh token stops working; reusing it logs the
-    session out."""
-    if refresh_token is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=_INVALID_REFRESH_TOKEN)
+    session out. A 401 also deletes the login cookies (D51), so a browser never keeps a session cookie that no longer
+    works."""
     try:
+        if refresh_token is None:
+            raise InvalidRefreshTokenError
         tokens = await auth.refresh(refresh_token)
-    except InvalidRefreshTokenError as error:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail=_INVALID_REFRESH_TOKEN) from error
+    except InvalidRefreshTokenError:
+        # Our own response, not HTTPException: cookies set on `response` are dropped when an exception is raised.
+        ended = JSONResponse({"detail": _INVALID_REFRESH_TOKEN}, status_code=status.HTTP_401_UNAUTHORIZED)
+        cookies.clear(ended)
+        return ended
     cookies.set(response, tokens)
+    return None
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

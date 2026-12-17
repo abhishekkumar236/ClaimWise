@@ -1,15 +1,16 @@
 "use client";
 
-import { Calendar, Columns2, FileText, Info, ListChecks, ListOrdered, TextSearch, TrendingUp, Upload, type LucideIcon } from "lucide-react";
-import Link from "next/link";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Columns2, Info, ListChecks, ListOrdered, TextSearch, TrendingUp, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import { BlockedMessage, ErrorMessage, ReplyMessage, errorHeading, messageHeading } from "@/components/ask/ask-messages";
+import { Composer } from "@/components/ask/composer";
+import { UploadChip, UploadDialog } from "@/components/ask/composer-upload";
 import { ResultLayout } from "@/components/ask/result-layouts";
 import { useAsk } from "@/components/ask/use-ask";
-import { DOCUMENTS_PAGE_SIZE, useDocumentsPage } from "@/hooks/use-documents";
 import { useToday } from "@/hooks/use-today";
-import type { Intent } from "@/lib/api/types";
+import type { DocumentDetail, Intent } from "@/lib/api/types";
 import type { AskState } from "@/lib/ask/ask-state";
+import { ACCEPT } from "@/lib/files";
 import { formatDate, plural } from "@/lib/format";
 import { pendingQuestion } from "@/lib/pending-question";
 
@@ -35,14 +36,24 @@ const STEPS = [
   { id: "done", label: "Showing clauses" },
 ] as const;
 
-// The Ask screen: the question box at the top, and under it the answer as the stream builds it (round 2 design).
-// Each question replaces the last; the API keeps no history.
+interface Upload {
+  id: string;
+  title: string;
+}
+
+// The Ask screen (D52): a thread of questions and their clauses, newest at the bottom, and the question box fixed
+// under it, so the eye stays where the result arrives and the next question is typed. The thread lives in this page
+// only: a reload starts fresh, and the API keeps no history.
 export function AskScreen() {
   const { state, ask, blocked } = useAsk();
   const today = useToday();
+  const [past, setPast] = useState<AskState[]>([]); // finished questions, oldest first
   const [asOf, setAsOf] = useState<string | null>(null); // null: today, and the server decides what today is
-  const input = useRef<HTMLInputElement>(null);
-  const documents = useDocumentsPage(0);
+  const [picked, setPicked] = useState<File | null>(null); // the file waiting in the upload dialog
+  const [uploads, setUploads] = useState<Upload[]>([]); // chips in the box
+  const input = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const latest = useRef<HTMLElement>(null);
   const busy = state.step === "planning" || state.step === "searching";
 
   const send = (question: string, date: string | null = asOf) => {
@@ -51,7 +62,8 @@ export function AskScreen() {
       input.current?.focus();
       return;
     }
-    if (input.current) input.current.value = text;
+    if (state.step !== "idle") setPast((runs) => [...runs, state]); // the finished question moves up the thread
+    if (input.current) input.current.value = "";
     void ask(text, date);
   };
 
@@ -62,138 +74,148 @@ export function AskScreen() {
     if (!carried) return;
     const timer = setTimeout(() => {
       pendingQuestion.clear();
-      if (input.current) input.current.value = carried;
       void ask(carried, null);
     }, 0);
     return () => clearTimeout(timer);
   }, [ask]);
 
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    send(input.current?.value ?? "");
+  // A new question moves to the top of the screen, so its clauses fill the space under it
+  useEffect(() => {
+    if (state.run === 0) return;
+    const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    latest.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+  }, [state.run]);
+
+  const openPicker = () => picker.current?.click();
+
+  const onUploaded = (document: DocumentDetail) => {
+    setPicked(null);
+    setUploads((list) => [...list.filter((item) => item.id !== document.id), { id: document.id, title: document.title }]);
+    input.current?.focus();
   };
 
-  const onDate = (value: string) => setAsOf(!value || value === today ? null : value);
-
-  const ownDocuments = documents.data?.filter((document) => !document.shared).length;
-  const noOwnDocuments = documents.data !== undefined && documents.data.length < DOCUMENTS_PAGE_SIZE && ownDocuments === 0;
-  const idle = state.step === "idle";
+  const empty = state.step === "idle" && past.length === 0;
+  const runProps = { today, onAsk: (question: string) => send(question), onUpload: openPicker };
 
   return (
-    <div className="wrap">
-      <div className="mx-auto max-w-[48rem] pt-10 md:pt-14">
-        {idle ? (
-          <div>
+    <div className="ask-page wrap">
+      <div className="mx-auto flex w-full max-w-[48rem] flex-1 flex-col">
+        {empty ? (
+          // Takes the free space above the box and sits in its middle (D52); the box itself never moves
+          <div className="flex flex-1 flex-col justify-center pt-10">
             <h1 className="text-3xl md:text-4xl">Ask about your policies</h1>
             <p className="mt-3 text-muted">
               ClaimWise searches your documents and the shared library of IRDAI rules, and shows the clauses that answer.
+              Add your own policy with the paperclip.
             </p>
-          </div>
-        ) : null}
-
-        <form className="ask mt-8" onSubmit={onSubmit}>
-          <label htmlFor="question" className="sr-only">
-            Your question
-          </label>
-          <input
-            ref={input}
-            id="question"
-            name="question"
-            className="ask-input"
-            type="text"
-            maxLength={2000}
-            autoComplete="off"
-            placeholder="Ask about cover, waiting periods or claims"
-          />
-          <button type="submit" className="btn btn-primary btn-lg" aria-disabled={busy || blocked}>
-            {busy ? <span className="spinner" aria-hidden="true" /> : null}
-            {busy ? "Asking" : "Ask"}
-          </button>
-        </form>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className="asof-field">
-            <Calendar className="icon size-4" aria-hidden="true" />
-            Rules in force on
-            <input type="date" id="as-of" name="as_of" required value={asOf ?? today ?? ""} onChange={(event) => onDate(event.target.value)} />
-          </label>
-          {asOf !== null ? (
-            <button type="button" className="link text-sm text-muted" onClick={() => setAsOf(null)}>
-              Use today
-            </button>
-          ) : null}
-        </div>
-
-        {idle ? (
-          <div className="mt-12 grid gap-8">
-            <div>
-              <p className="text-sm font-medium">Try a question</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                {SUGGESTIONS.map((question) => (
-                  <button key={question} type="button" className="suggest" onClick={() => send(question)}>
-                    {question}
-                  </button>
-                ))}
-              </div>
+            <p className="mt-8 text-sm font-medium">Try a question</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {SUGGESTIONS.map((question) => (
+                <button key={question} type="button" className="suggest" onClick={() => send(question)}>
+                  {question}
+                </button>
+              ))}
             </div>
-            {noOwnDocuments ? (
-              <div className="alert alert-info">
-                <Info className="icon mt-0.5 size-5 shrink-0" aria-hidden="true" />
-                <div>
-                  <p className="font-medium">You haven&apos;t uploaded a document yet</p>
-                  <p className="mt-0.5 text-muted">
-                    Questions search only the shared library of IRDAI rules for now. Upload your policy to ask about your
-                    own cover.
-                  </p>
-                  <Link className="btn btn-secondary btn-sm mt-3" href="/documents/new">
-                    <Upload className="icon size-4" aria-hidden="true" />
-                    Upload a policy
-                  </Link>
-                </div>
-              </div>
-            ) : (
-              <div className="well flex items-start gap-3 p-4 text-sm">
-                <FileText className="icon mt-0.5 size-4.5 shrink-0 text-muted" aria-hidden="true" />
-                <p className="text-muted">
-                  Questions search your ready documents and the shared library.{" "}
-                  <Link className="link text-ink" href="/documents">
-                    Your documents
-                  </Link>
-                </p>
-              </div>
-            )}
           </div>
         ) : (
-          <Result state={state} today={today} onAsk={(question) => send(question)} onRetry={() => send(state.question, state.asOf)} />
+          <div className="grid pt-8 md:pt-10">
+            <h1 className="sr-only">Ask</h1>
+            {past.map((run, index) => (
+              <Run key={run.run} state={run} live={false} first={index === 0} {...runProps} onRetry={() => send(run.question, run.asOf)} />
+            ))}
+            <Run
+              key={state.run}
+              ref={latest}
+              state={state}
+              live
+              first={past.length === 0}
+              tall={past.length > 0}
+              {...runProps}
+              onRetry={() => send(state.question, state.asOf)}
+            />
+          </div>
         )}
 
-        <p className="sr-only" role="status">
-          {announcement(state)}
-        </p>
+        <Composer
+          inputRef={input}
+          busy={busy}
+          blocked={blocked}
+          asOf={asOf}
+          today={today}
+          onAsOf={setAsOf}
+          onSend={() => send(input.current?.value ?? "")}
+          onUpload={openPicker}
+        >
+          {uploads.length > 0
+            ? uploads.map((upload) => (
+                <UploadChip
+                  key={upload.id}
+                  documentId={upload.id}
+                  title={upload.title}
+                  onHide={() => setUploads((list) => list.filter((item) => item.id !== upload.id))}
+                />
+              ))
+            : null}
+        </Composer>
       </div>
+
+      <input
+        ref={picker}
+        type="file"
+        accept={ACCEPT}
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = ""; // picking the same file again still counts as a change
+          if (file) setPicked(file);
+        }}
+      />
+      <UploadDialog
+        key={picked ? `${picked.name}:${picked.size}:${picked.lastModified}` : "none"}
+        file={picked}
+        onChooseAgain={openPicker}
+        onClose={() => setPicked(null)}
+        onUploaded={onUploaded}
+      />
+
+      <p className="sr-only" role="status">
+        {announcement(state)}
+      </p>
     </div>
   );
 }
 
-interface ResultProps {
+interface RunProps {
   state: AskState;
+  live: boolean; // the newest question: its steps show, and its pause countdown runs
+  first: boolean;
+  tall?: boolean; // tall enough to be scrolled to the top of the screen, under the earlier questions
   today: string | null;
   onAsk: (question: string) => void;
   onRetry: () => void;
+  onUpload: () => void;
+  ref?: Ref<HTMLElement>;
 }
 
-function Result({ state, today, onAsk, onRetry }: ResultProps) {
+/** One question and what came back for it */
+function Run({ state, live, first, tall = false, today, onAsk, onRetry, onUpload, ref }: RunProps) {
   const { plan, groups } = state;
   const streaming = state.step === "planning" || state.step === "searching";
   const intent = plan ? (INTENTS[plan.intent] ?? INTENTS.lookup) : null;
   const IntentIcon = intent?.icon;
   const date = state.asOf ?? today;
+  const headingId = `question-${state.run}`;
 
   return (
-    <section className="mt-10 grid gap-8" aria-labelledby="result-question">
+    <section
+      ref={ref}
+      className={`grid content-start gap-8 ${first ? "" : "mt-12 border-t border-line pt-12"} ${tall ? "min-h-[calc(100dvh-18rem)] md:min-h-[calc(100dvh-14rem)]" : ""}`}
+      aria-labelledby={headingId}
+    >
       <div className="grid gap-4 border-b border-line pb-6">
-        <h1 id="result-question" className="question">
+        <h2 id={headingId} className="question break-words">
           {state.question}
-        </h1>
+        </h2>
         {streaming ? (
           <div className="steps">
             {STEPS.map((step, index) => {
@@ -228,11 +250,11 @@ function Result({ state, today, onAsk, onRetry }: ResultProps) {
 
       <div className="grid gap-6">
         {state.blockedUntil !== null ? (
-          <BlockedMessage seconds={state.blockedSeconds} />
+          <BlockedMessage seconds={live ? state.blockedSeconds : 0} />
         ) : state.error ? (
           <ErrorMessage code={state.error.code} message={state.error.message} onRetry={onRetry} />
         ) : state.message ? (
-          <ReplyMessage kind={state.message.kind} text={state.message.text} onAsk={onAsk} />
+          <ReplyMessage kind={state.message.kind} text={state.message.text} onAsk={onAsk} onUpload={onUpload} />
         ) : groups && plan ? (
           <ResultLayout key={state.run} intent={plan.intent} groups={groups} />
         ) : state.step === "searching" ? (
@@ -247,7 +269,7 @@ function Result({ state, today, onAsk, onRetry }: ResultProps) {
         ) : null}
       </div>
 
-      {groups && !streaming ? (
+      {live && groups && !streaming ? (
         <p className="flex items-start gap-2.5 text-sm text-muted">
           <Info className="icon mt-0.5 size-4 shrink-0 text-faint" aria-hidden="true" />
           ClaimWise shows the matching clauses. Written answers that cite them are coming.

@@ -4,6 +4,7 @@ import { AskBox } from "@/components/site/ask-box";
 import { CursorRing } from "@/components/site/cursor-ring";
 import { Faq, FAQ } from "@/components/site/faq";
 import { QuestionTypes } from "@/components/site/question-types";
+import { SessionSwitch } from "@/components/site/session-switch";
 import { SiteFooter } from "@/components/site/site-footer";
 import { SiteHeader } from "@/components/site/site-header";
 import { SmoothScroll } from "@/components/site/smooth-scroll";
@@ -55,7 +56,10 @@ export default function HomePage() {
               </p>
               <AskBox id="q-hero" className="mt-8 max-w-[44rem]" placeholder="Is cataract surgery covered in my first year?" examples />
               <p className="hint mt-4">
-                You&apos;ll create an account first. Your question waits in this browser tab and is asked right after.
+                <SessionSwitch
+                  loggedIn="You're logged in, so your question opens straight in Ask."
+                  loggedOut="You'll create an account first. Your question waits in this browser tab and is asked right after."
+                />
               </p>
             </div>
 
@@ -270,10 +274,24 @@ export default function HomePage() {
             <div>
               <AskBox id="q-end" placeholder="Ask about cover, waiting periods or claims" />
               <p className="hint mt-3">
-                Already have an account?{" "}
-                <Link className="link" href="/login">
-                  Log in
-                </Link>
+                <SessionSwitch
+                  loggedIn={
+                    <>
+                      You&apos;re logged in.{" "}
+                      <Link className="link" href="/ask">
+                        Open ClaimWise
+                      </Link>
+                    </>
+                  }
+                  loggedOut={
+                    <>
+                      Already have an account?{" "}
+                      <Link className="link" href="/login">
+                        Log in
+                      </Link>
+                    </>
+                  }
+                />
               </p>
             </div>
           </div>
