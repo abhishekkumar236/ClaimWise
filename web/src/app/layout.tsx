@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { fontVariables } from "@/app/fonts";
 import { Providers } from "@/app/providers";
+import { BAR_COLOURS, THEME_SCRIPT } from "@/lib/theme";
 import { SITE } from "@/lib/site";
 import "@/styles/app.css";
 
@@ -14,17 +15,22 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image", title: SITE.title, description: SITE.pitch },
 };
 
-// The paper colour of each scheme, for the phone's browser bar (--raw-white and --raw-night-950 in theme.css)
+// The paper colour of each scheme, for the phone's browser bar. The theme switch repaints these for a forced choice.
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#111214" },
+    { media: "(prefers-color-scheme: light)", color: BAR_COLOURS.light },
+    { media: "(prefers-color-scheme: dark)", color: BAR_COLOURS.dark },
   ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  // THEME_SCRIPT sets data-theme on <html> before React starts (D53), so React must not complain that the attribute
+  // isn't in what the server sent. suppressHydrationWarning covers <html>'s own attributes only, nothing inside.
   return (
-    <html lang="en" className={fontVariables}>
+    <html lang="en" className={fontVariables} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body>
         <a
           href="#main"

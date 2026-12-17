@@ -116,8 +116,11 @@ The stylesheet came unchanged from the design prototype; `src/styles/` is now th
   `appliesOn` and `inForce` in `src/lib/format.ts` are the only places that read it.
 - **Class names are written whole** (`"badge badge-ready"`, never `"badge-" + status`): Tailwind finds classes by
   reading the source text.
-- **Text from documents is rendered as text, never as HTML.** The only `dangerouslySetInnerHTML` is the marketing
-  page's JSON-LD, with `<` escaped.
+- **Text from documents is rendered as text, never as HTML.** The only `dangerouslySetInnerHTML` are the marketing
+  page's JSON-LD, with `<` escaped, and the theme script in `<head>` (a fixed string, no user data).
+- **Theme (D53):** `<html data-theme="light|dark">` forces a scheme; no attribute follows the device. A tiny script in
+  `<head>` (`THEME_SCRIPT` in `src/lib/theme.ts`) applies the saved choice before the first paint. The switch's thumb
+  is placed by CSS from that attribute, not by React, because the server can't see `localStorage` and renders System.
 
 ## Next.js 16 differences that bite
 
@@ -129,12 +132,12 @@ The stylesheet came unchanged from the design prototype; `src/styles/` is now th
 
 ## What is tested
 
-- **Vitest (43 tests):** the stream parser (messages split anywhere, `\r\n`, keep-alive comments, multi-line data,
+- **Vitest (50 tests):** the stream parser (messages split anywhere, `\r\n`, keep-alive comments, multi-line data,
   unknown events skipped), word marking, the ask state (a stream from start to done, messages and errors, the 429
   block, a new question), the API client (CSRF header, refresh and repeat, requests failing together share one refresh,
   a wrong password doesn't refresh, a refresh the API can't answer isn't a logout, error shapes, network failure vs
   cancel), dates (including the `effective_to`
-  rule), file checks, form rules and the safe `next` address.
+  rule), file checks, form rules, the safe `next` address, and the theme (head script, `setTheme`, browser bar).
 - **In a real browser** (Chromium, against the running API, 2026-12-16): every page in light and dark at 390 and
   1440 px; links; signup with a carried question; the stream arriving event by event; refresh after an expired access
   cookie; an ended session; logout; account delete. Details in F12 of the feature plan.

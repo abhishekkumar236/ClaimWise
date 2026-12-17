@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { SessionSwitch } from "@/components/site/session-switch";
 import { Logo } from "@/components/ui/logo";
+import { ThemeSwitch } from "@/components/ui/theme-switch";
 
 export function SiteFooter() {
   return (
@@ -40,9 +41,10 @@ export function SiteFooter() {
           <Link href="/legal">Terms</Link>
         </nav>
       </div>
-      <div className="wrap flex flex-wrap justify-between gap-3 border-t border-line py-6 text-xs text-faint">
+      <div className="wrap flex flex-wrap items-center justify-between gap-3 border-t border-line py-6 text-xs text-faint">
         <p>© 2026 ClaimWise</p>
         <p>ClaimWise shows what your documents say. It isn&apos;t legal or financial advice.</p>
+        <ThemeSwitch />
       </div>
     </footer>
   );

@@ -123,6 +123,35 @@
     transform: translateX(1rem);
   }
 
+  /* Theme switch (D53): three radios in a pill. The thumb and the dark icon follow <html data-theme>, not :checked,
+     so they are right on the first paint, before React starts. No attribute = System. */
+  .theme-switch {
+    @apply relative inline-flex shrink-0 rounded-full bg-sunken p-0.5;
+  }
+  .theme-thumb {
+    @apply absolute top-0.5 left-0.5 size-9 rounded-full bg-surface shadow-xs;
+    transition: translate var(--dur-base) var(--ease-out);
+  }
+  :root[data-theme="light"] .theme-thumb {
+    translate: 100% 0;
+  }
+  :root[data-theme="dark"] .theme-thumb {
+    translate: 200% 0;
+  }
+  .theme-option {
+    @apply relative grid size-9 cursor-pointer place-items-center rounded-full text-faint hover:text-ink;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+  .theme-option:has(:focus-visible) {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  :root:not([data-theme]) .theme-option[data-value="system"],
+  :root[data-theme="light"] .theme-option[data-value="light"],
+  :root[data-theme="dark"] .theme-option[data-value="dark"] {
+    @apply text-ink;
+  }
+
   /* Surfaces */
   .card {
     @apply rounded-lg bg-surface shadow-sm;

@@ -2,6 +2,7 @@ import { FileText } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Logo } from "@/components/ui/logo";
+import { ThemeSwitch } from "@/components/ui/theme-switch";
 
 // Log in and Create account: the form on the left, and on large screens a sample clause on a dark panel that shows
 // what a result looks like (document, version, dates, marked words).
@@ -30,6 +31,9 @@ export function AuthShell({ switchLine, clause, quote, children }: AuthShellProp
           <Link className="rounded-sm hover:text-ink" href="/legal">
             Terms
           </Link>
+          <span className="ml-auto">
+            <ThemeSwitch />
+          </span>
         </footer>
       </main>
 

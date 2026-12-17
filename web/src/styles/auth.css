@@ -15,7 +15,7 @@
     @apply mx-auto my-auto w-full max-w-[25rem] py-12;
   }
   .auth-foot {
-    @apply flex flex-wrap gap-x-5 gap-y-1 text-xs text-faint;
+    @apply flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-faint;
   }
 
   /* The right side: one clause from a sample policy, set large, with the matching words marked */

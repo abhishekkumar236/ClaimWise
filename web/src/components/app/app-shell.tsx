@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, type ReactNode } from "react";
 import { AccountMenu } from "@/components/app/account-menu";
 import { LogoMark } from "@/components/ui/logo";
+import { ThemeSwitch } from "@/components/ui/theme-switch";
 import { useMe } from "@/hooks/use-me";
 import { ApiError, apiClient } from "@/lib/api";
 
@@ -62,7 +63,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             ))}
           </nav>
-          <AccountMenu user={me.data} />
+          <div className="ml-auto flex items-center gap-3">
+            <ThemeSwitch />
+            <AccountMenu user={me.data} />
+          </div>
         </div>
       </header>
 
