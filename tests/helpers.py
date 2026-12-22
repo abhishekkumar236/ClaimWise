@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import time
+from collections.abc import AsyncGenerator
 from datetime import date
 from io import BytesIO
 from uuid import UUID, uuid4
@@ -17,7 +18,15 @@ from claimwise.ingestion.parser import FileType
 from claimwise.ingestion.text_chunker import TextChunker
 from claimwise.modules.documents.models import Document, DocumentStatus, DocumentVersion
 from claimwise.modules.documents.repository import DocumentRepository
-from claimwise.modules.retrieval.chat_model import ChatModel, ChatModelError, ChatReply
+from claimwise.modules.retrieval.chat_model import (
+    ChatModel,
+    ChatModelError,
+    ChatReply,
+    StreamEnd,
+    StreamItem,
+    TextPiece,
+    TextStreamModel,
+)
 from claimwise.storage.storage import Storage
 from claimwise.workers.cpu_pool import CpuPool
 from claimwise.workers.ingestion_pipeline import IngestionPipeline
@@ -102,12 +111,48 @@ class FakeChatModel(ChatModel):
         return ChatReply(text=text, input_tokens=600, output_tokens=150)
 
 
+class FakeAnswerModel(TextStreamModel):
+    """Streams fixed pieces, or fails. Counts the pieces it was asked for and whether it was closed, to prove the writer
+    stops the model when the browser leaves (R2 design 6.4)."""
+
+    def __init__(
+        self,
+        pieces: list[str] | ChatModelError,
+        fail_after: int | None = None,  # raise ChatModelError instead of piece number fail_after (0-based)
+        cut_short: bool = False,
+        delay_seconds: float = 0,
+    ) -> None:
+        self.pieces = pieces
+        self.fail_after = fail_after
+        self.cut_short = cut_short
+        self.delay_seconds = delay_seconds
+        self.calls: list[tuple[str, str]] = []  # (system, user)
+        self.requested = 0
+        self.closed = False
+
+    async def stream_text(self, system: str, user: str, max_tokens: int) -> AsyncGenerator[StreamItem]:
+        self.calls.append((system, user))
+        try:
+            if isinstance(self.pieces, ChatModelError):
+                raise self.pieces
+            for position, piece in enumerate(self.pieces):
+                if position == self.fail_after:
+                    raise ChatModelError("model failed half-way")
+                await asyncio.sleep(self.delay_seconds)
+                self.requested += 1
+                yield TextPiece(piece)
+            yield StreamEnd(self.cut_short, input_tokens=4500, output_tokens=200)
+        finally:
+            self.closed = True
+
+
 def plan_reply(
     intent: str = "lookup",
     groups: list[dict[str, str]] | None = None,
     variations: list[str] | None = None,
     step_back: str = "",
     label: str = "in_scope",
+    standalone_question: str = "",  # "": the typed question (the planner treats empty as unchanged)
 ) -> dict[str, object]:
     """A model answer in the planner's schema. Groups default to one search for "free-look period"."""
     if groups is None:
@@ -118,6 +163,7 @@ def plan_reply(
         "groups": groups,
         "variations": variations or [],
         "step_back": step_back,
+        "standalone_question": standalone_question,
     }
 
 

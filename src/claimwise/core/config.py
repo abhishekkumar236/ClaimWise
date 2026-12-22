@@ -76,6 +76,14 @@ class Settings(BaseSettings):
     keyword_weight_for_references: float = Field(default=2.0, gt=0)         # when the question cites "Section 45" etc.
     howto_neighbours: int = Field(default=1, ge=0, le=3)                    # chunks before and after each how-to hit
 
+    # Answers (R2, design 13).
+    answer_enabled: bool = True                                             # off: R1 behaviour, clauses only
+    answer_model: str = "gemini-3.1-flash-lite"                             # writes answers; an id of chat_provider (D56)
+    answer_timeout_seconds: float = Field(default=30, gt=0)                 # the whole streamed call
+    answer_max_tokens: int = Field(default=1000, ge=100, le=8000)           # output; reached = "cut short"
+    answer_context_tokens: int = Field(default=12_000, ge=1000)             # size budget for the clauses (design 4)
+    max_previous_questions: int = Field(default=3, ge=0, le=5)              # follow-ups (D60)
+
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )

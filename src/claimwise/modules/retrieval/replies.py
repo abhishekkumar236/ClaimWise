@@ -7,3 +7,5 @@ NOT_FOUND = "I couldn't find anything about this in the documents you can search
 SEARCH_UNAVAILABLE = "Search isn't available right now. Please try again in a minute."
 INTERNAL_ERROR = "Something went wrong on our side. Please try again."
 BLOCKED = "Too many refused questions. Please wait before asking again."
+NOT_ANSWERED = "The documents I searched don't answer this. The closest clauses are below."
+ANSWER_UNAVAILABLE = "ClaimWise couldn't write an answer this time. The clauses it found are below."

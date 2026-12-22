@@ -42,6 +42,9 @@ def create_app() -> FastAPI:
     chat_model = OpenAiCompatibleChatModel(
         settings.chat_provider, settings.chat_api_key(), settings.chat_model, settings.chat_timeout_seconds
     )
+    answer_model = OpenAiCompatibleChatModel(  # the same class, another model id (D56)
+        settings.chat_provider, settings.chat_api_key(), settings.answer_model, settings.answer_timeout_seconds
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -52,6 +55,7 @@ def create_app() -> FastAPI:
         await vector_store.close()
         await search_embedder.close()
         await chat_model.close()
+        await answer_model.close()
 
     app = FastAPI(lifespan=lifespan)
     # Only shared infrastructure lives here; each module builds its repositories and services
@@ -63,6 +67,7 @@ def create_app() -> FastAPI:
     app.state.vector_store = vector_store
     app.state.search_embedder = search_embedder
     app.state.chat_model = chat_model
+    app.state.answer_model = answer_model
     app.add_middleware(CsrfMiddleware, exempt_paths=CSRF_EXEMPT_PATHS)
     app.add_middleware(AuthMiddleware, tokens=get_token_service())
     api = APIRouter(prefix=API_PREFIX)

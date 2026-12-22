@@ -9,14 +9,16 @@ export function useAsk() {
   const [state, dispatch] = useReducer(askReducer, initialAskState);
   const running = useRef<AbortController | null>(null);
 
-  const ask = async (question: string, asOf: string | null) => {
+  /** `previous`: up to 3 earlier questions of this screen, oldest first, for follow-ups (D60) */
+  const ask = async (question: string, asOf: string | null, previous: string[] = []) => {
     running.current?.abort();
     const controller = new AbortController();
     running.current = controller;
-    dispatch({ type: "start", question, asOf });
+    dispatch({ type: "start", question, asOf, previous });
     let finished = false;
     try {
-      for await (const event of api.ask.ask({ question, as_of: asOf }, controller.signal)) {
+      const input = { question, as_of: asOf, ...(previous.length > 0 ? { previous_questions: previous } : {}) };
+      for await (const event of api.ask.ask(input, controller.signal)) {
         if (controller.signal.aborted) return;
         dispatch({ type: "event", event });
         if (event.type === "done") finished = true;

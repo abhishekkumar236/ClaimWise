@@ -12,6 +12,9 @@ from claimwise.modules.retrieval.chat_model import (
     ChatModelError,
     ChatReply,
     OpenAiCompatibleChatModel,
+    StreamEnd,
+    StreamItem,
+    TextPiece,
 )
 
 SCHEMA: dict[str, object] = {
@@ -112,4 +115,99 @@ async def test_every_failure_is_a_chat_model_error_tried_once_and_without_the_qu
         await ask(server, timeout=0.2)
     assert len(server.requests) == 1  # no retries: the fallback plan is quicker than a second try
     assert QUESTION not in str(caught.value)
+    assert "diabetes" not in str(caught.value)
+
+
+# --- Streamed text (R2 answers) ---
+
+
+def stream_body(pieces: list[str], finish: str = "stop") -> bytes:
+    """A streamed chat completion as OpenAI sends it: one chunk per piece, a finish chunk, a usage chunk, [DONE]."""
+
+    def line(chunk: dict[str, object]) -> str:
+        return "data: " + json.dumps(chunk) + "\n\n"
+
+    base = {"id": "fake", "object": "chat.completion.chunk", "created": 0, "model": "some-model"}
+    out = [line({**base, "choices": [{"index": 0, "delta": {"content": p}, "finish_reason": None}]}) for p in pieces]
+    out.append(line({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}))
+    out.append(line({**base, "choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 9, "total_tokens": 49}}))
+    out.append("data: [DONE]\n\n")
+    return "".join(out).encode()
+
+
+class FakeStreamServer:
+    def __init__(self, status: int = 200, body: bytes = b"", json_body: dict[str, object] | None = None) -> None:
+        self.status = status
+        self.body = body
+        self.json_body = json_body
+        self.requests: list[httpx2.Request] = []
+
+    async def handle(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        if self.json_body is not None:
+            return httpx2.Response(self.status, json=self.json_body)
+        return httpx2.Response(self.status, content=self.body, headers={"content-type": "text/event-stream"})
+
+    def sent(self) -> dict[str, object]:
+        body: dict[str, object] = json.loads(self.requests[-1].content)
+        return body
+
+
+async def stream(server: FakeStreamServer, provider: ChatProvider = ChatProvider.GEMINI) -> list[StreamItem]:
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(server.handle))
+    model = OpenAiCompatibleChatModel(provider, "test-key", "some-model", 5, http_client=client)
+    try:
+        return [item async for item in model.stream_text("You write answers.", json.dumps({"question": QUESTION}), 700)]
+    finally:
+        await model.close()
+
+
+async def test_streamed_pieces_come_in_order_then_the_end_with_token_counts() -> None:
+    items = await stream(FakeStreamServer(body=stream_body(["The waiting ", "period is ", "2 years [1]."])))
+    assert items == [
+        TextPiece("The waiting "),
+        TextPiece("period is "),
+        TextPiece("2 years [1]."),
+        StreamEnd(cut_short=False, input_tokens=40, output_tokens=9),
+    ]
+
+
+async def test_gemini_is_asked_to_stream_with_usage_and_least_thinking() -> None:
+    server = FakeStreamServer(body=stream_body(["Hi [1]."]))
+    await stream(server, ChatProvider.GEMINI)
+    body = server.sent()
+    assert body["stream"] is True
+    assert body["stream_options"] == {"include_usage": True}
+    assert body["reasoning_effort"] == "low"
+    assert body["max_tokens"] == 700 and body["temperature"] == 0
+    assert "response_format" not in body and "provider" not in body
+
+
+async def test_openrouter_is_not_sent_a_reasoning_effort() -> None:
+    server = FakeStreamServer(body=stream_body(["Hi [1]."]))
+    await stream(server, ChatProvider.OPENROUTER)
+    assert "reasoning_effort" not in server.sent()
+
+
+async def test_stopping_at_the_token_limit_is_reported_as_cut_short() -> None:
+    items = await stream(FakeStreamServer(body=stream_body(["A long answer"], finish="length")))
+    assert items[-1] == StreamEnd(cut_short=True, input_tokens=40, output_tokens=9)
+
+
+@pytest.mark.parametrize(
+    ("server", "message"),
+    [
+        (FakeStreamServer(body=stream_body(["Some"], finish="content_filter")), "safety filter"),
+        (FakeStreamServer(body=stream_body([])), "answered nothing"),
+        (FakeStreamServer(429, json_body={"error": {"message": "quota used up"}}), "RateLimitError"),
+        (FakeStreamServer(503, json_body={"error": {"message": "high demand"}}), "InternalServerError"),
+    ],
+    ids=["safety filter", "no text", "429", "503"],
+)
+async def test_every_stream_failure_is_a_chat_model_error_tried_once_and_without_the_question(
+    server: FakeStreamServer, message: str
+) -> None:
+    with pytest.raises(ChatModelError, match=message) as caught:
+        await stream(server)
+    assert len(server.requests) == 1
     assert "diabetes" not in str(caught.value)

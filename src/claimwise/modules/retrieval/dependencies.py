@@ -7,20 +7,26 @@ from claimwise.core.dependencies import RedisDep
 from claimwise.embeddings.embedder import Embedder
 from claimwise.embeddings.qdrant_store import QdrantStore
 from claimwise.modules.limits.dependencies import StrikeTrackerDep
+from claimwise.modules.retrieval.answer_writer import AnswerWriter
 from claimwise.modules.retrieval.ask_cache import AskCache
 from claimwise.modules.retrieval.ask_service import AskService, AskSwitches
-from claimwise.modules.retrieval.chat_model import ChatModel
+from claimwise.modules.retrieval.chat_model import ChatModel, TextStreamModel
 from claimwise.modules.retrieval.gate_rules import GateRules
 from claimwise.modules.retrieval.query_planner import QueryPlanner
 from claimwise.modules.retrieval.reference_patterns import ReferencePatterns
 from claimwise.modules.retrieval.retriever import Retriever
 
-# The clients are created once in create_app(); tests replace these three functions with fakes or test copies.
+# The clients are created once in create_app(); tests replace these functions with fakes or test copies.
 
 
 def get_chat_model(request: Request) -> ChatModel:
     chat_model: ChatModel = request.app.state.chat_model
     return chat_model
+
+
+def get_answer_model(request: Request) -> TextStreamModel:
+    model: TextStreamModel = request.app.state.answer_model
+    return model
 
 
 def get_search_embedder(request: Request) -> Embedder:
@@ -37,6 +43,7 @@ def get_ask_service(
     redis: RedisDep,
     strikes: StrikeTrackerDep,
     chat_model: Annotated[ChatModel, Depends(get_chat_model)],
+    answer_model: Annotated[TextStreamModel, Depends(get_answer_model)],
     embedder: Annotated[Embedder, Depends(get_search_embedder)],
     store: Annotated[QdrantStore, Depends(get_vector_store)],
 ) -> AskService:
@@ -57,14 +64,17 @@ def get_ask_service(
         subqueries=settings.query_subqueries_enabled,
         step_back=settings.query_step_back_enabled,
         limit=settings.retrieval_limit,
+        answer=settings.answer_enabled,
+        context_tokens=settings.answer_context_tokens,
     )
     return AskService(
         GateRules(),
-        QueryPlanner(chat_model, settings.max_query_groups, settings.query_variations),
+        QueryPlanner(chat_model, settings.max_query_groups, settings.query_variations, settings.max_question_chars),
         retriever,
         strikes,
         AskCache(redis, settings.ask_cache_seconds),
         switches,
+        AnswerWriter(answer_model, settings.answer_max_tokens, settings.answer_timeout_seconds),
     )
 
 

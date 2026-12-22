@@ -21,17 +21,32 @@ class AskRequest(BaseModel):
     subqueries: bool = True
     step_back: bool = True
     limit: int | None = Field(default=None, ge=1, le=30)  # None: retrieval_limit
+    answer: bool = True  # False: clauses only (R1). Can't turn answers on when answer_enabled is off
+    previous_questions: list[str] = Field(default_factory=list)  # oldest first; questions only, never answers (D60)
 
     @field_validator("question")
     @classmethod
     def _clean(cls, value: str) -> str:
-        """The question as a person would read it (design 8.1): what the rules, the model and the search all see."""
-        longest = get_settings().max_question_chars
-        if len(value) > longest * _RAW_LENGTH_FACTOR:
-            raise ValueError(f"the question is longer than {longest} characters")
-        cleaned = QuestionCleaner().clean(value)
-        if not cleaned:
-            raise ValueError("the question is empty")
-        if len(cleaned) > longest:
-            raise ValueError(f"the question is longer than {longest} characters")
-        return cleaned
+        return _clean_question(value)
+
+    @field_validator("previous_questions")
+    @classmethod
+    def _clean_previous(cls, values: list[str]) -> list[str]:
+        """Cleaned and checked exactly like the question (R2 design 8.2)."""
+        most = get_settings().max_previous_questions
+        if len(values) > most:
+            raise ValueError(f"at most {most} previous questions")
+        return [_clean_question(value) for value in values]
+
+
+def _clean_question(value: str) -> str:
+    """The question as a person would read it (design 8.1): what the rules, the model and the search all see."""
+    longest = get_settings().max_question_chars
+    if len(value) > longest * _RAW_LENGTH_FACTOR:
+        raise ValueError(f"the question is longer than {longest} characters")
+    cleaned = QuestionCleaner().clean(value)
+    if not cleaned:
+        raise ValueError("the question is empty")
+    if len(cleaned) > longest:
+        raise ValueError(f"the question is longer than {longest} characters")
+    return cleaned

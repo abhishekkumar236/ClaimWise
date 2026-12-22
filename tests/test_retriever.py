@@ -78,7 +78,7 @@ def options(
 def plan(
     intent: Intent, groups: list[PlanGroup], variations: list[str] | None = None, step_back: str | None = None
 ) -> QueryPlan:
-    return QueryPlan(intent, groups, variations or [], step_back, fallback=False)
+    return QueryPlan(intent, groups, variations or [], step_back, standalone_question="", fallback=False)
 
 
 def one(name: str, query: str, scope: Scope = Scope.ALL, period: Period | None = None) -> PlanGroup:

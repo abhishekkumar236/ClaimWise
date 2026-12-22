@@ -84,6 +84,7 @@ class FoundChunk(BaseModel):
     text: str
     effective_from: date
     effective_to: date | None  # None = open (no newer ready version)
+    shared: bool  # True: the shared library; False: the user's own document (K17)
 
     @field_validator("effective_from", "effective_to", mode="before")
     @classmethod

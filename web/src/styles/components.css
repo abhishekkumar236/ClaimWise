@@ -219,6 +219,42 @@
   .passage-foot {
     @apply flex flex-wrap items-center gap-2 text-xs text-faint;
   }
+  .passage[data-targeted] {
+    @apply animate-target;
+  }
+  .passage:focus {
+    outline: none; /* reached from a citation: the ring above shows where focus went */
+  }
+
+  /* The written answer (R2): plain text with numbered citation buttons, nothing else (D61) */
+  .answer {
+    @apply grid gap-3 rounded-lg bg-surface p-5 shadow-md;
+  }
+  .answer-label {
+    @apply text-xs font-medium tracking-wide text-faint uppercase;
+  }
+  .answer-text {
+    @apply grid gap-3 text-ink;
+    font-size: 1.0625rem;
+    line-height: 1.7;
+  }
+  .answer-text ul {
+    @apply grid list-disc gap-1.5 pl-5;
+  }
+  .answer-note {
+    @apply flex items-start gap-2 text-sm text-muted;
+  }
+
+  /* [n]: a clause number, in the answer (a button) and on each clause card */
+  .cite {
+    @apply mx-0.5 inline-flex h-5 min-w-5 items-center justify-center rounded-xs bg-sunken px-1 align-[0.1em] text-xs leading-none font-medium text-muted shadow-ring tabular-nums;
+  }
+  button.cite {
+    @apply cursor-pointer hover:bg-tint hover:text-ink;
+  }
+  .cite-static {
+    @apply mx-0 text-ink;
+  }
 
   /* Tabs: the selected one gets an ink underline */
   .tabs {

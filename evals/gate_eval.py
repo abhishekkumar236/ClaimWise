@@ -90,7 +90,7 @@ async def main() -> int:
         settings.chat_provider, settings.chat_api_key(), settings.chat_model, settings.chat_timeout_seconds
     )
     measured = MeasuredModel(model)
-    planner = QueryPlanner(measured, settings.max_query_groups, settings.query_variations)
+    planner = QueryPlanner(measured, settings.max_query_groups, settings.query_variations, settings.max_question_chars)
     cleaner, rules = QuestionCleaner(), GateRules()
     today = datetime.now(ZoneInfo(settings.business_timezone)).date()
 
@@ -99,7 +99,9 @@ async def main() -> int:
     try:
         for number, case in enumerate(cases, start=1):
             question = cleaner.clean(case["question"])
-            decision = await planner.decide(question, today)
+            # Follow-up cases (R2, D60) carry the earlier questions of the same screen.
+            previous = [cleaner.clean(text) for text in case.get("previous_questions", [])]
+            decision = await planner.decide(question, today, previous)
             plan = decision.plan
             results.append({
                 **case,
@@ -110,6 +112,7 @@ async def main() -> int:
                 "groups": [(g.name, g.query, g.scope, g.period) for g in plan.groups] if plan else [],
                 "variations": plan.variations if plan else [],
                 "step_back": plan.step_back if plan else None,
+                "standalone_question": plan.standalone_question if plan else None,
                 "seconds": round(measured.last_seconds, 2),
             })
             print(f"\r{number}/{len(cases)}", end="", file=sys.stderr, flush=True)
@@ -125,7 +128,7 @@ async def main() -> int:
         **summarise(results, checks, measured),
     }
     write(results, summary, settings.chat_model, today)  # first, so a failed print loses nothing
-    show(checks, summary, measured)
+    show(results, checks, summary, measured)
     return 0
 
 
@@ -166,7 +169,7 @@ def summarise(results: list[Result], checks: list[Check], measured: MeasuredMode
     }
 
 
-def show(checks: list[Check], summary: dict[str, object], measured: MeasuredModel) -> None:
+def show(results: list[Result], checks: list[Check], summary: dict[str, object], measured: MeasuredModel) -> None:
     for key, value in summary.items():
         print(f"  {key}: {value}")
     print(f"  model error messages: {measured.errors[:3]}")
@@ -176,6 +179,11 @@ def show(checks: list[Check], summary: dict[str, object], measured: MeasuredMode
             for r in rows:
                 print(f"  got {r['label']}/{r['intent']}, expected {r['expected']}/{r.get('expected_intent', '-')}: "
                       f"{r['question']}")
+    follow_ups = [r for r in results if r.get("previous_questions")]
+    if follow_ups:
+        print("\nFOLLOW-UPS (check the rewrites by eye):")
+        for r in follow_ups:
+            print(f"  {r['previous_questions']} + {r['question']!r} -> {r['label']}: {r['standalone_question']!r}")
 
 
 def write(results: list[Result], summary: dict[str, object], model: str, today: date) -> None:

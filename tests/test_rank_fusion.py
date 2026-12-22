@@ -20,6 +20,7 @@ def chunk(name: str) -> FoundChunk:
         text=name,
         effective_from=date(2026, 1, 1),
         effective_to=None,
+        shared=True,
     )
 
 

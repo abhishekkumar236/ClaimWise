@@ -1,11 +1,19 @@
 "use client";
 
-import { Columns2, Info, ListChecks, ListOrdered, TextSearch, TrendingUp, type LucideIcon } from "lucide-react";
+import { Columns2, ListChecks, ListOrdered, TextSearch, TrendingUp, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type Ref } from "react";
-import { BlockedMessage, ErrorMessage, ReplyMessage, errorHeading, messageHeading } from "@/components/ask/ask-messages";
+import { Answer } from "@/components/ask/answer";
+import {
+  AnswerUnavailableMessage,
+  BlockedMessage,
+  ErrorMessage,
+  ReplyMessage,
+  errorHeading,
+  messageHeading,
+} from "@/components/ask/ask-messages";
 import { Composer } from "@/components/ask/composer";
 import { UploadChip, UploadDialog } from "@/components/ask/composer-upload";
-import { ResultLayout } from "@/components/ask/result-layouts";
+import { ResultLayout, clauseId } from "@/components/ask/result-layouts";
 import { useAsk } from "@/components/ask/use-ask";
 import { useToday } from "@/hooks/use-today";
 import type { DocumentDetail, Intent } from "@/lib/api/types";
@@ -33,8 +41,18 @@ const SUGGESTIONS = [
 const STEPS = [
   { id: "planning", label: "Understanding the question" },
   { id: "searching", label: "Searching the documents" },
-  { id: "done", label: "Showing clauses" },
+  { id: "writing", label: "Writing the answer" },
+  { id: "done", label: "Done" },
 ] as const;
+
+/** Still streaming: the steps line shows, and the box waits */
+const isStreaming = (state: AskState) =>
+  state.step === "planning" || state.step === "searching" || state.step === "writing";
+
+// Questions that were searched count as earlier questions for a follow-up (D60). Not a greeting, a refusal (sending it
+// again would earn another strike) or a failure.
+const SEARCHED = new Set(["answer", "results", "not_found"]);
+const MAX_EARLIER = 3;
 
 interface Upload {
   id: string;
@@ -54,17 +72,25 @@ export function AskScreen() {
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const latest = useRef<HTMLElement>(null);
-  const busy = state.step === "planning" || state.step === "searching";
+  const busy = isStreaming(state);
 
-  const send = (question: string, date: string | null = asOf) => {
+  /** `previous` given: "Try again" with what the question was first sent with. Otherwise the last searched questions
+   *  of this screen, as typed (never the answers): the thread lives in this page only. */
+  const send = (question: string, date: string | null = asOf, previous?: string[]) => {
     const text = question.trim();
     if (!text || busy || blocked) {
       input.current?.focus();
       return;
     }
+    const earlier =
+      previous ??
+      [...past, state]
+        .filter((run) => run.step === "done" && run.outcome !== null && SEARCHED.has(run.outcome))
+        .map((run) => run.question)
+        .slice(-MAX_EARLIER);
     if (state.step !== "idle") setPast((runs) => [...runs, state]); // the finished question moves up the thread
     if (input.current) input.current.value = "";
-    void ask(text, date);
+    void ask(text, date, earlier);
   };
 
   // D42: a question carried from the marketing page is asked once, then forgotten. In a timer, so React's
@@ -121,7 +147,14 @@ export function AskScreen() {
           <div className="grid pt-8 md:pt-10">
             <h1 className="sr-only">Ask</h1>
             {past.map((run, index) => (
-              <Run key={run.run} state={run} live={false} first={index === 0} {...runProps} onRetry={() => send(run.question, run.asOf)} />
+              <Run
+                key={run.run}
+                state={run}
+                live={false}
+                first={index === 0}
+                {...runProps}
+                onRetry={() => send(run.question, run.asOf, run.previous)}
+              />
             ))}
             <Run
               key={state.run}
@@ -131,7 +164,7 @@ export function AskScreen() {
               first={past.length === 0}
               tall={past.length > 0}
               {...runProps}
-              onRetry={() => send(state.question, state.asOf)}
+              onRetry={() => send(state.question, state.asOf, state.previous)}
             />
           </div>
         )}
@@ -200,11 +233,31 @@ interface RunProps {
 /** One question and what came back for it */
 function Run({ state, live, first, tall = false, today, onAsk, onRetry, onUpload, ref }: RunProps) {
   const { plan, groups } = state;
-  const streaming = state.step === "planning" || state.step === "searching";
+  const streaming = isStreaming(state);
+  const [target, setTarget] = useState<number | null>(null); // the clause a citation just pointed at
   const intent = plan ? (INTENTS[plan.intent] ?? INTENTS.lookup) : null;
   const IntentIcon = intent?.icon;
   const date = state.asOf ?? today;
   const headingId = `question-${state.run}`;
+  const sourceCount = new Set(groups?.flatMap((group) => group.clauses.map((clause) => clause.number))).size;
+  const answerFailed = state.error?.code === "answer_unavailable";
+  const notAnswered = state.message?.kind === "not_answered";
+  const searchedAs = plan?.standalone_question?.trim();
+
+  /** [n] in the answer: show clause n (a hidden one too), light it up, and move focus to it. The target is cleared
+   *  for one frame first, so pressing the same [n] again plays the light again. */
+  const onCite = (n: number) => {
+    setTarget(null);
+    requestAnimationFrame(() => {
+      setTarget(n);
+      requestAnimationFrame(() => {
+        const element = document.getElementById(clauseId(state.run, n));
+        const smooth = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        element?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+        element?.focus({ preventScroll: true });
+      });
+    });
+  };
 
   return (
     <section
@@ -216,6 +269,9 @@ function Run({ state, live, first, tall = false, today, onAsk, onRetry, onUpload
         <h2 id={headingId} className="question break-words">
           {state.question}
         </h2>
+        {searchedAs && searchedAs !== state.question ? (
+          <p className="text-sm text-muted">Searched as: {searchedAs}</p>
+        ) : null}
         {streaming ? (
           <div className="steps">
             {STEPS.map((step, index) => {
@@ -245,18 +301,46 @@ function Run({ state, live, first, tall = false, today, onAsk, onRetry, onUpload
             ))}
           </div>
         ) : null}
-        {plan?.fallback ? <p className="text-xs text-faint">The question was searched as written.</p> : null}
+        {plan?.fallback ? (
+          <p className="text-xs text-faint">The question was searched as written, without a written answer.</p>
+        ) : null}
       </div>
 
       <div className="grid gap-6">
         {state.blockedUntil !== null ? (
           <BlockedMessage seconds={live ? state.blockedSeconds : 0} />
-        ) : state.error ? (
+        ) : state.error && !answerFailed ? (
           <ErrorMessage code={state.error.code} message={state.error.message} onRetry={onRetry} />
-        ) : state.message ? (
+        ) : state.message && !(notAnswered && groups && plan) ? (
           <ReplyMessage kind={state.message.kind} text={state.message.text} onAsk={onAsk} onUpload={onUpload} />
         ) : groups && plan ? (
-          <ResultLayout key={state.run} intent={plan.intent} groups={groups} />
+          <>
+            {notAnswered && state.message ? (
+              <ReplyMessage kind="not_answered" text={state.message.text} onAsk={onAsk} onUpload={onUpload} />
+            ) : answerFailed ? (
+              <AnswerUnavailableMessage message={state.error?.message ?? ""} onRetry={onRetry} />
+            ) : state.answer || state.step === "writing" ? (
+              <Answer
+                text={state.answer}
+                writing={state.step === "writing"}
+                citations={state.citations}
+                sourceCount={sourceCount}
+                onCite={onCite}
+              />
+            ) : null}
+            {notAnswered ? (
+              <h2 className="group-title">Closest clauses found (they don&apos;t answer the question)</h2>
+            ) : state.answer || state.step === "writing" || answerFailed ? (
+              <h2 className="group-title">Sources</h2>
+            ) : null}
+            <ResultLayout
+              key={state.run}
+              intent={plan.intent}
+              groups={groups}
+              run={state.run}
+              target={target}
+            />
+          </>
         ) : state.step === "searching" ? (
           [0, 1].map((key) => (
             <div key={key} className="passage" aria-hidden="true">
@@ -269,12 +353,6 @@ function Run({ state, live, first, tall = false, today, onAsk, onRetry, onUpload
         ) : null}
       </div>
 
-      {live && groups && !streaming ? (
-        <p className="flex items-start gap-2.5 text-sm text-muted">
-          <Info className="icon mt-0.5 size-4 shrink-0 text-faint" aria-hidden="true" />
-          ClaimWise shows the matching clauses. Written answers that cite them are coming.
-        </p>
-      ) : null}
     </section>
   );
 }
@@ -291,6 +369,7 @@ function summary(groups: AskState["groups"], date: string | null): string {
 function announcement(state: AskState): string {
   if (state.step === "planning") return "Understanding the question";
   if (state.step === "searching") return "Searching the documents";
+  if (state.step === "writing") return "Writing the answer";
   if (state.step !== "done") return "";
   if (state.blockedUntil !== null) {
     // Fixed sentences, each said once: announcing the countdown itself would interrupt every second
@@ -298,8 +377,10 @@ function announcement(state: AskState): string {
     const until = new Date(state.blockedUntil).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
     return `Asking is paused until ${until}`;
   }
+  if (state.error?.code === "answer_unavailable") return "No written answer this time. The clauses found are shown";
   if (state.error) return errorHeading(state.error.code);
   if (state.message) return messageHeading(state.message.kind);
+  if (state.answer) return `Answer written. ${summary(state.groups, state.asOf)}`;
   if (state.groups) return summary(state.groups, state.asOf);
   return "";
 }

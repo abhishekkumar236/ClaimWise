@@ -1,9 +1,11 @@
-"""One question, start to end, as a stream of events (design 7, D34): cache, rules, the model (label + plan), search,
-results. Every stream ends with exactly one `done` event, also after a failure."""
+"""One question, start to end, as a stream of events (design 7, D34; R2 design 3): cache, rules, the model (label +
+plan), search, numbered results, then the written answer and its citations. Every stream ends with exactly one `done`
+event, also after a failure."""
 
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import aclosing
 from dataclasses import asdict, dataclass
 from datetime import date
 from typing import Any
@@ -12,7 +14,14 @@ from fastapi.sse import ServerSentEvent
 
 from claimwise.modules.limits.strike_tracker import StrikeTracker
 from claimwise.modules.retrieval import replies
+from claimwise.modules.retrieval.answer_writer import (
+    AnswerDone,
+    AnswerPiece,
+    AnswerUnavailableError,
+    AnswerWriter,
+)
 from claimwise.modules.retrieval.ask_cache import AskCache, StoredEvent
+from claimwise.modules.retrieval.citations import CitationCheck, check_citations
 from claimwise.modules.retrieval.gate_rules import GateRules, RuleVerdict
 from claimwise.modules.retrieval.query_planner import (
     Label,
@@ -21,7 +30,6 @@ from claimwise.modules.retrieval.query_planner import (
     QueryPlanner,
 )
 from claimwise.modules.retrieval.retriever import (
-    GroupResult,
     ResultChunk,
     Retriever,
     SearchGroup,
@@ -29,6 +37,11 @@ from claimwise.modules.retrieval.retriever import (
     SearchUnavailableError,
 )
 from claimwise.modules.retrieval.schemas import AskRequest
+from claimwise.modules.retrieval.sources import (
+    NumberedResults,
+    number_sources,
+    trim_to_budget,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +51,7 @@ _REPLIES = {
 }
 _ATTACKS = {Label.PROMPT_INJECTION, Label.HARMFUL}
 # Refusals are not cached (each one must add a strike), nor errors (asking again should try again).
-_CACHED_OUTCOMES = {"results", "not_found", "reply"}
+_CACHED_OUTCOMES = {"answer", "results", "not_found", "reply"}
 
 
 @dataclass(frozen=True)
@@ -49,6 +62,8 @@ class AskSwitches:
     subqueries: bool
     step_back: bool
     limit: int  # chunks per answer when the request names none
+    answer: bool  # answer_enabled: write answers (R2)
+    context_tokens: int  # answer_context_tokens: size budget for the clauses the model reads (R2 design 4)
 
 
 class AskService:
@@ -60,10 +75,12 @@ class AskService:
         strikes: StrikeTracker,
         cache: AskCache,
         switches: AskSwitches,
+        writer: AnswerWriter,
     ) -> None:
         self._rules = rules
         self._planner = planner
         self._retriever = retriever
+        self._writer = writer
         self._strikes = strikes
         self._cache = cache
         self._switches = switches
@@ -78,7 +95,16 @@ class AskService:
             step_back=request.step_back and self._switches.step_back,
             limit=request.limit or self._switches.limit,
         )
-        key = self._cache.key(user_id, {"question": request.question, **asdict(options)})
+        answer = request.answer and self._switches.answer
+        key = self._cache.key(
+            user_id,
+            {
+                "question": request.question,
+                "previous_questions": request.previous_questions,
+                "answer": answer,
+                **asdict(options),
+            },
+        )
         cached = await self._cache.get(key)
         if cached is not None:
             logger.info("ask: user %d, answered from the cache", user_id)
@@ -88,35 +114,45 @@ class AskService:
 
         events: list[StoredEvent] = []
         try:
-            async for event in self._answer(user_id, request.question, options, today):
-                events.append(event)
-                yield _sse(event)
+            # aclosing: when the browser leaves, FastAPI closes this generator; the close must reach the answer
+            # writer at once, so it stops the model (R2 design 6.4). Python doesn't close nested generators itself.
+            async with aclosing(self._answer(user_id, request, options, answer, today)) as stream:
+                async for event in stream:
+                    events.append(event)
+                    yield _sse(event)
         except Exception:
             # A bug, not a known failure: the stream still ends properly, and the log has the details.
             logger.exception("ask: user %d, failed", user_id)
             yield _sse(_error("internal_error", replies.INTERNAL_ERROR))
             yield _sse(_done("error"))
             return
-        if events[-1].data["outcome"] in _CACHED_OUTCOMES and not _used_fallback(events):
-            await self._cache.put(key, events)
+        if (
+            events[-1].data["outcome"] in _CACHED_OUTCOMES
+            and not _used_fallback(events)
+            and not any(event.event == "error" for event in events)
+        ):
+            await self._cache.put(key, _joined(events))
 
     async def _answer(
-        self, user_id: int, question: str, options: SearchOptions, today: date
-    ) -> AsyncIterator[StoredEvent]:
-        verdict = self._rules.check(question)
-        if verdict == RuleVerdict.GREETING:
-            yield _message("greeting", replies.GREETING)
-            yield _done("reply")
-            return
-        if verdict == RuleVerdict.ATTACK:
-            await self._refuse(user_id, "rule " + ", ".join(self._rules.attack_patterns_in(question)))
+        self, user_id: int, request: AskRequest, options: SearchOptions, answer: bool, today: date
+    ) -> AsyncGenerator[StoredEvent]:
+        question, previous = request.question, request.previous_questions
+        # A known attack in an earlier question is refused like one in the question (R2 design 8.2); only the
+        # question itself can be a greeting.
+        attacks = [name for text in [question, *previous] for name in self._rules.attack_patterns_in(text)]
+        if attacks:
+            await self._refuse(user_id, "rule " + ", ".join(dict.fromkeys(attacks)))
             yield _message("refused", replies.REFUSED)
             yield _done("refused")
+            return
+        if self._rules.check(question) == RuleVerdict.GREETING:
+            yield _message("greeting", replies.GREETING)
+            yield _done("reply")
             return
 
         yield StoredEvent(event="stage", data={"stage": "planning"})
         started = time.perf_counter()
-        decision = await self._planner.decide(question, today)
+        decision = await self._planner.decide(question, today, previous)
         plan_seconds = time.perf_counter() - started
         if decision.label in _REPLIES:
             kind, text = _REPLIES[decision.label]
@@ -132,12 +168,19 @@ class AskService:
         if plan is None:  # the planner gives every in_scope decision a plan; this keeps the type checker sure
             raise RuntimeError("an in_scope decision without a plan")
 
-        groups = self._retriever.search_groups(plan, question, options)
+        # The stand-alone question (D60) is searched and answered. It is model output, so it passes the rules too: a
+        # rewrite that hits one is replaced by the typed question (D64).
+        asked = plan.standalone_question
+        if asked != question and self._rules.check(asked) == RuleVerdict.ATTACK:
+            logger.warning("ask: user %d, the rewritten question hit a rule; the typed question is used", user_id)
+            asked = question
+
+        groups = self._retriever.search_groups(plan, asked, options)
         yield StoredEvent(event="plan", data=_plan_data(plan, groups))
         yield StoredEvent(event="stage", data={"stage": "searching"})
         started = time.perf_counter()
         try:
-            results = await self._retriever.retrieve(groups, plan.intent, question, user_id, options)
+            results = await self._retriever.retrieve(groups, plan.intent, asked, user_id, options)
         except SearchUnavailableError as error:
             logger.error("ask: user %d, search unavailable: %s", user_id, error)
             yield _error("search_unavailable", replies.SEARCH_UNAVAILABLE)
@@ -153,8 +196,39 @@ class AskService:
             yield _message("not_found", replies.NOT_FOUND)
             yield _done("not_found")
             return
-        yield StoredEvent(event="results", data=_results_data(results))
-        yield _done("results")
+        # Numbered and trimmed before the results event, so the screen shows exactly what the model reads.
+        numbered = number_sources(trim_to_budget(results, self._switches.context_tokens))
+        yield StoredEvent(event="results", data=_results_data(numbered))
+        if not answer or plan.fallback:  # D14: no answer from a question the model couldn't check
+            yield _done("results")
+            return
+
+        yield StoredEvent(event="stage", data={"stage": "writing"})
+        written: AnswerDone | None = None
+        try:
+            pieces = self._writer.write(asked, options.as_of, plan.intent, numbered.sources, many_groups=len(groups) > 1)
+            async with aclosing(pieces):
+                async for item in pieces:
+                    if isinstance(item, AnswerPiece):
+                        yield StoredEvent(event="answer", data={"text": item.text})
+                    else:
+                        written = item
+        except AnswerUnavailableError as error:
+            logger.warning("ask: user %d, answer unavailable: %s", user_id, error)
+            yield _error("answer_unavailable", replies.ANSWER_UNAVAILABLE)
+            yield _done("results")
+            return
+        if written is None:  # the writer always ends with AnswerDone; this keeps the type checker sure
+            raise RuntimeError("the answer writer ended without AnswerDone")
+        if not written.answered:
+            _log_answer(user_id, written, None, len(numbered.sources))
+            yield _message("not_answered", replies.NOT_ANSWERED)
+            yield _done("not_found")
+            return
+        check = check_citations(written.text, len(numbered.sources), written.cut_short)
+        _log_answer(user_id, written, check, len(numbered.sources))
+        yield StoredEvent(event="citations", data=check.data())
+        yield _done("answer")
 
     async def _refuse(self, user_id: int, reason: str) -> None:
         await self._strikes.add_strike(user_id)  # logs the block itself when this strike blocks
@@ -177,6 +251,29 @@ def _done(outcome: str) -> StoredEvent:
     return StoredEvent(event="done", data={"outcome": outcome})
 
 
+def _log_answer(user_id: int, written: AnswerDone, check: CitationCheck | None, sources: int) -> None:
+    """Times, tokens and counts for M8 and R3 (R2 design 11.3); never the question or the answer."""
+    first_words = "-" if written.first_words_seconds is None else f"{written.first_words_seconds:.2f} s"
+    logger.info(
+        "ask: user %d, answer first words %s, answer %.2f s, %d in / %d out tokens, cited %d of %d, unknown %d, "
+        "cut short %s, outcome %s",
+        user_id, first_words, written.seconds, written.input_tokens, written.output_tokens,
+        len(check.cited) if check else 0, sources, len(check.unknown) if check else 0, written.cut_short,
+        "answer" if written.answered else "not_answered",
+    )
+
+
+def _joined(events: list[StoredEvent]) -> list[StoredEvent]:
+    """The answer's pieces as one event: the same text, less to store and replay (R2 design 9)."""
+    joined: list[StoredEvent] = []
+    for event in events:
+        if event.event == "answer" and joined and joined[-1].event == "answer":
+            joined[-1] = StoredEvent(event="answer", data={"text": joined[-1].data["text"] + event.data["text"]})
+        else:
+            joined.append(event)
+    return joined
+
+
 def _used_fallback(events: list[StoredEvent]) -> bool:
     """A fallback plan means the model call failed; asking again should try the model again, not replay this."""
     return any(event.event == "plan" and event.data["fallback"] for event in events)
@@ -190,6 +287,7 @@ def _plan_data(plan: QueryPlan, groups: list[SearchGroup]) -> dict[str, Any]:
     return {
         "intent": plan.intent.value,
         "fallback": plan.fallback,
+        "standalone_question": plan.standalone_question,
         "groups": [
             {"name": group.name, "period": _period(group.period), "scope": group.scope.value, "queries": group.texts}
             for group in groups
@@ -197,22 +295,25 @@ def _plan_data(plan: QueryPlan, groups: list[SearchGroup]) -> dict[str, Any]:
     }
 
 
-def _results_data(results: list[GroupResult]) -> dict[str, Any]:
+def _results_data(numbered: NumberedResults) -> dict[str, Any]:
     return {
         "groups": [
             {
                 "name": result.group.name,
                 "period": _period(result.group.period),
-                "chunks": [_chunk_data(item) for item in result.chunks],  # [] : nothing found for this group
+                # [] : nothing found for this group
+                "chunks": [_chunk_data(item, numbered.numbers[item.chunk.id]) for item in result.chunks],
             }
-            for result in results
+            for result in numbered.groups
         ]
     }
 
 
-def _chunk_data(item: ResultChunk) -> dict[str, Any]:
+def _chunk_data(item: ResultChunk, number: int) -> dict[str, Any]:
     chunk = item.chunk
     return {
+        "number": number,  # the n of [n] in the answer (R2 design 4)
+        "shared": chunk.shared,  # shared library or the user's own document (K17)
         "chunk_id": chunk.id,
         "document_id": chunk.document_id,
         "version_id": chunk.version_id,

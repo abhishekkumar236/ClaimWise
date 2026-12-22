@@ -172,6 +172,7 @@
   --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
   --animate-spin: spin 0.8s linear infinite;
   --animate-enter: enter var(--dur-base) var(--ease-out) both;
+  --animate-target: target-ring 2s var(--ease-out) both;
 
   @keyframes marker-sweep {
     from {
@@ -189,6 +190,15 @@
   @keyframes spin {
     to {
       transform: rotate(360deg);
+    }
+  }
+  /* A clause reached from a citation in the answer: a focus-coloured ring that fades */
+  @keyframes target-ring {
+    from,
+    30% {
+      box-shadow:
+        0 0 0 2px var(--color-focus),
+        0 0 0 6px var(--color-tint);
     }
   }
   @keyframes enter {

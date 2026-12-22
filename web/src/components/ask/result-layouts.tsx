@@ -10,6 +10,26 @@ import { formatDate } from "@/lib/format";
 // each clause starts a little later than the one before.
 const delayFor = (position: number) => 150 + position * 120;
 
+/** The element id of clause n of a question: the run number keeps ids unique down the thread */
+export const clauseId = (run: number, n: number) => `clause-${run}-${n}`;
+
+/** Which question the clauses belong to, and the clause a citation just pointed at */
+interface Jump {
+  run: number;
+  target: number | null;
+}
+
+function NumberedPassage({ clause, delay, jump }: { clause: Clause; delay: number; jump: Jump }) {
+  return (
+    <Passage
+      clause={clause}
+      delay={delay}
+      id={clauseId(jump.run, clause.number)}
+      targeted={jump.target === clause.number}
+    />
+  );
+}
+
 function GroupHead({ group }: { group: ClauseGroup }) {
   return (
     <h2 className="group-title">
@@ -33,17 +53,18 @@ function NoneFound() {
   return <p className="text-sm text-muted">No matching clause for this part.</p>;
 }
 
-/** Look up: the best matches first; more than 3 wait behind a button. */
-function LookupLayout({ groups }: { groups: ClauseGroup[] }) {
+/** Look up: the best matches first; more than 3 wait behind a button, unless a citation points at one of them. */
+function LookupLayout({ groups, jump }: { groups: ClauseGroup[]; jump: Jump }) {
   const [all, setAll] = useState(false);
   const clauses = allClauses(groups);
   const hidden = clauses.length - 3;
+  const showing = all || (jump.target !== null && clauses.findIndex((clause) => clause.number === jump.target) >= 3);
   return (
     <>
-      {(all ? clauses : clauses.slice(0, 3)).map((clause, index) => (
-        <Passage key={clause.chunk_id} clause={clause} delay={delayFor(index)} />
+      {(showing ? clauses : clauses.slice(0, 3)).map((clause, index) => (
+        <NumberedPassage key={clause.chunk_id} clause={clause} delay={delayFor(index)} jump={jump} />
       ))}
-      {!all && hidden > 0 ? (
+      {!showing && hidden > 0 ? (
         <button type="button" className="btn btn-secondary w-fit" onClick={() => setAll(true)}>
           Show {hidden} more {hidden === 1 ? "clause" : "clauses"}
         </button>
@@ -52,16 +73,17 @@ function LookupLayout({ groups }: { groups: ClauseGroup[] }) {
   );
 }
 
-/** How-to: the steps in the order the document gives them (chunk_index), numbered because they are a sequence. */
-function HowtoLayout({ groups }: { groups: ClauseGroup[] }) {
-  const steps = allClauses(groups).sort((a, b) => a.document_id.localeCompare(b.document_id) || a.chunk_index - b.chunk_index);
+/** How-to: the steps in the order the server sends them, which is reading order (best document first, then
+ *  chunk_index), numbered because they are a sequence. Not re-sorted here: the clause numbers [n] follow this order. */
+function HowtoLayout({ groups, jump }: { groups: ClauseGroup[]; jump: Jump }) {
+  const steps = allClauses(groups);
   return (
     <ol className="grid gap-5">
       {steps.map((clause, index) => (
         <li key={clause.chunk_id} className="flex gap-4">
           <span className="step-no mt-4">{index + 1}</span>
           <div className="min-w-0 flex-1">
-            <Passage clause={clause} delay={delayFor(index)} />
+            <NumberedPassage clause={clause} delay={delayFor(index)} jump={jump} />
           </div>
         </li>
       ))}
@@ -70,20 +92,20 @@ function HowtoLayout({ groups }: { groups: ClauseGroup[] }) {
 }
 
 /** Can I…?: one group per condition the question mentions. */
-function EligibilityLayout({ groups }: { groups: ClauseGroup[] }) {
+function EligibilityLayout({ groups, jump }: { groups: ClauseGroup[]; jump: Jump }) {
   return groups.map((group, groupIndex) => (
     <section key={group.name} className="grid gap-3">
       <GroupHead group={group} />
       {group.clauses.length === 0 ? <NoneFound /> : null}
       {group.clauses.map((clause, index) => (
-        <Passage key={clause.chunk_id} clause={clause} delay={delayFor(groupIndex * 2 + index)} />
+        <NumberedPassage key={clause.chunk_id} clause={clause} delay={delayFor(groupIndex * 2 + index)} jump={jump} />
       ))}
     </section>
   ));
 }
 
 /** Compare: the sides next to each other from md up. */
-function ComparisonLayout({ groups }: { groups: ClauseGroup[] }) {
+function ComparisonLayout({ groups, jump }: { groups: ClauseGroup[]; jump: Jump }) {
   return (
     <div className="grid gap-6 md:grid-cols-2">
       {groups.map((group, groupIndex) => (
@@ -91,7 +113,7 @@ function ComparisonLayout({ groups }: { groups: ClauseGroup[] }) {
           <GroupHead group={group} />
           {group.clauses.length === 0 ? <NoneFound /> : null}
           {group.clauses.map((clause) => (
-            <Passage key={clause.chunk_id} clause={clause} delay={150 + groupIndex * 200} />
+            <NumberedPassage key={clause.chunk_id} clause={clause} delay={150 + groupIndex * 200} jump={jump} />
           ))}
         </section>
       ))}
@@ -100,7 +122,7 @@ function ComparisonLayout({ groups }: { groups: ClauseGroup[] }) {
 }
 
 /** What changed: the periods on a line, oldest first. */
-function TrendLayout({ groups }: { groups: ClauseGroup[] }) {
+function TrendLayout({ groups, jump }: { groups: ClauseGroup[]; jump: Jump }) {
   return (
     <div className="grid">
       {groups.map((group, groupIndex) => (
@@ -109,7 +131,7 @@ function TrendLayout({ groups }: { groups: ClauseGroup[] }) {
           <GroupHead group={group} />
           {group.clauses.length === 0 ? <NoneFound /> : null}
           {group.clauses.map((clause, index) => (
-            <Passage key={clause.chunk_id} clause={clause} delay={delayFor(groupIndex * 2 + index)} />
+            <NumberedPassage key={clause.chunk_id} clause={clause} delay={delayFor(groupIndex * 2 + index)} jump={jump} />
           ))}
         </section>
       ))}
@@ -117,17 +139,25 @@ function TrendLayout({ groups }: { groups: ClauseGroup[] }) {
   );
 }
 
-export function ResultLayout({ intent, groups }: { intent: Intent; groups: ClauseGroup[] }) {
+interface ResultLayoutProps {
+  intent: Intent;
+  groups: ClauseGroup[];
+  run: number;
+  target: number | null; // the clause a citation just pointed at
+}
+
+export function ResultLayout({ intent, groups, run, target }: ResultLayoutProps) {
+  const jump = { run, target };
   switch (intent) {
     case "howto":
-      return <HowtoLayout groups={groups} />;
+      return <HowtoLayout groups={groups} jump={jump} />;
     case "eligibility":
-      return <EligibilityLayout groups={groups} />;
+      return <EligibilityLayout groups={groups} jump={jump} />;
     case "comparison":
-      return <ComparisonLayout groups={groups} />;
+      return <ComparisonLayout groups={groups} jump={jump} />;
     case "trend":
-      return <TrendLayout groups={groups} />;
+      return <TrendLayout groups={groups} jump={jump} />;
     default:
-      return <LookupLayout groups={groups} />;
+      return <LookupLayout groups={groups} jump={jump} />;
   }
 }

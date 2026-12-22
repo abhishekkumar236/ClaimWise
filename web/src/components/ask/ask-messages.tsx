@@ -1,4 +1,4 @@
-import { CircleAlert, Clock, Info, MessageCircle, Search, Upload, type LucideIcon } from "lucide-react";
+import { CircleAlert, Clock, FileQuestionMark, Info, MessageCircle, Search, Upload, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { MessageKind } from "@/lib/api/types";
@@ -35,6 +35,7 @@ const KINDS: Record<MessageKind, { tone: Tone; icon: LucideIcon; heading: string
   out_of_scope: { tone: "alert-neutral", icon: Info, heading: "That's outside insurance" },
   refused: { tone: "alert-neutral", icon: Info, heading: "ClaimWise can't help with that" },
   not_found: { tone: "alert-info", icon: Search, heading: "No matching clauses" },
+  not_answered: { tone: "alert-info", icon: FileQuestionMark, heading: "No answer in these clauses" },
 };
 
 export function messageHeading(kind: MessageKind): string {
@@ -50,6 +51,7 @@ interface ReplyMessageProps {
 
 export function ReplyMessage({ kind, text, onAsk, onUpload }: ReplyMessageProps) {
   const look = KINDS[kind] ?? KINDS.out_of_scope;
+  if (kind === "not_answered") return <Message {...look}>{text}</Message>; // the closest clauses follow it
   if (kind === "not_found") {
     const label = (
       <>
@@ -115,6 +117,24 @@ export function ErrorMessage({ code, message, onRetry }: { code: string; message
       }
     >
       {known?.text ?? message}
+    </Message>
+  );
+}
+
+/** The answer couldn't be written (answer_unavailable); the clauses it was to be written from stay below (D57) */
+export function AnswerUnavailableMessage({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Message
+      tone="alert-warning"
+      icon={CircleAlert}
+      heading="No written answer this time"
+      actions={
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+          Try again
+        </button>
+      }
+    >
+      {message || "ClaimWise couldn't write an answer this time. The clauses it found are below."}
     </Message>
   );
 }
